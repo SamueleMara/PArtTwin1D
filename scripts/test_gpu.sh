@@ -4,7 +4,8 @@
 # Logs: outputs/logs/test_*.log ; evidence: outputs/test_artifacts/
 set -uo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
-source scripts/activate_sim.sh >/dev/null
+[[ "${CONDA_DEFAULT_ENV:-}" == "parttwin_sim" && -n "${PARTTWIN_ENV_HOOK:-}" ]] || {
+    echo "Run inside the env: conda activate parttwin_sim  (hooks missing? bash scripts/install_conda_hooks.sh)" >&2; exit 1; }
 mkdir -p outputs/logs
 rc=0
 PARTTWIN_RUN_GPU_TESTS=1 python -m pytest -v tests/integration "$@" 2>&1 | tee outputs/logs/test_integration.log

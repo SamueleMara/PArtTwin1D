@@ -120,7 +120,7 @@ removed `parttwin-maniskill-gs-smoke`; wheels `gsplat`/`mani_skill` → editable
 `nerfview` (editable), `viser 1.1.1`, `splines 0.3.3`, `msgspec`, `websockets`, `zstandard`,
 `playwright 1.65.2`, `greenlet`; `rich 15.0.0 → 14.3.4` (viser pin). `pip check`: clean.
 
-## 3. Tests (all commands from `~/PArtTwin1D` after `source scripts/activate_sim.sh`)
+## 3. Tests (all commands from `~/PArtTwin1D` inside `conda activate parttwin_sim`)
 
 | Command | Result | Exit | Wall | Evidence |
 |---|---|---|---|---|
@@ -250,7 +250,8 @@ Scene type: synthetic tracked fixture (`examples/hinged_box`), not a reconstruct
 
 ```bash
 conda activate parttwin_sim && cd ~/PArtTwin1D && bash scripts/bootstrap_submodules.sh
-source scripts/activate_sim.sh && python -m parttwin1d.cli.gui --config configs/examples/hinged_box.yaml --port 8080
+conda deactivate && conda activate parttwin_sim   # once, after bootstrap installed the conda hooks
+python -m parttwin1d.cli.gui --config configs/examples/hinged_box.yaml --port 8080
 ```
 
 ---
@@ -299,3 +300,14 @@ Root causes found with injected X11 input (XTest) and window inspection (`xwinin
 Real-input test (opt-in, moves the pointer): orbit keeps the object in view, zoom 1.70→1.24 m in
 3 notches, panel slider click q→1.088 rad, pan 0.16 m; 71–73 fps at 960×720–1600×1000.
 Browser GUI (`parttwin gui`, viser + nerfview) unchanged and still passing (12/12).
+
+### Addendum 3 — environment settings confined to the conda env
+
+`scripts/activate_sim.sh` was removed. Its settings are now conda `activate.d`/`deactivate.d`
+hooks (`env/conda/`, installed by `scripts/install_conda_hooks.sh`, called from bootstrap), so
+`conda activate parttwin_sim` alone is sufficient. Plain activation was found to inherit
+`CUDA_HOME=/usr/local/cuda-11.8` from `~/.bashrc` (wrong toolkit for torch cu128) and the ROS
+`PYTHONPATH`; the hook fixes both and `conda deactivate` restores the previous values
+(byte-identical round trip verified). Dropped as unnecessary: `PYTEST_DISABLE_PLUGIN_AUTOLOAD`
+(ROS plugins blocked in `pyproject.toml`), `MAX_JOBS`, `CC`/`CXX` (set by conda's gxx hook).
+Sections 1b/2a above describe the historical script.

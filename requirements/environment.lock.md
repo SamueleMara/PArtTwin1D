@@ -8,10 +8,10 @@ Ubuntu 24.04, Python 3.11.18 (conda env `parttwin_sim`).
 | Item | Version / path |
 |---|---|
 | CUDA toolkit (conda `cuda-nvcc`, `cuda-version`) | 12.8.93 / 12.8 — `$CONDA_PREFIX/bin/nvcc` |
-| Host compiler for gsplat JIT | `$CONDA_PREFIX/bin/x86_64-conda-linux-gnu-c++` (GCC 14, set by `scripts/activate_sim.sh`) |
-| `CUDA_HOME` | `$CONDA_PREFIX` |
-| `CPATH` (required) | `$CONDA_PREFIX/targets/x86_64-linux/include` — see below |
-| `TORCH_CUDA_ARCH_LIST` | `8.9` |
+| Host compiler for gsplat JIT | `$CONDA_PREFIX/bin/x86_64-conda-linux-gnu-c++` (GCC 14, set by conda's own `activate-gxx_linux-64.sh` hook) |
+| `CUDA_HOME` | `$CONDA_PREFIX` (conda hook `env/conda/activate.sh`) |
+| `CPATH` (required) | `$CONDA_PREFIX/targets/x86_64-linux/include` (conda hook) — see below |
+| `TORCH_CUDA_ARCH_LIST` | `8.9` (conda hook, detected at install) |
 | gsplat extension cache | `~/.cache/torch_extensions/py311_cu128/gsplat_cuda/gsplat_cuda.so` |
 
 `CPATH` is required because conda's CUDA 12.8 places `cuda_runtime.h` under
@@ -53,5 +53,6 @@ Removed: `parttwin-maniskill-gs-smoke 0.3.0` (stale editable install mapping
 ```bash
 conda activate parttwin_sim
 cd ~/PArtTwin1D
-bash scripts/bootstrap_submodules.sh     # idempotent; first gsplat JIT ≈ 4 min
+bash scripts/bootstrap_submodules.sh     # idempotent: conda hooks, submodules, installs; first gsplat JIT ≈ 4 min
+conda deactivate && conda activate parttwin_sim
 ```

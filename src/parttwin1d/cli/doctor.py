@@ -64,7 +64,7 @@ def collect(check_gsplat: bool = False) -> dict:
     if trash:
         P.append(f"sys.path entries in Trash: {trash}")
     if os.environ.get("PYTHONPATH", "") and "/opt/ros" in os.environ.get("PYTHONPATH", ""):
-        W.append("ROS paths in PYTHONPATH; source scripts/activate_sim.sh (it unsets PYTHONPATH)")
+        W.append("ROS paths in PYTHONPATH: conda hooks not active (bash scripts/install_conda_hooks.sh, re-activate)")
 
     # submodules
     tree = {line.split()[-1]: line.split()[2] for line in _git("ls-tree", "HEAD", "third_party/").splitlines() if line}
@@ -108,6 +108,17 @@ def collect(check_gsplat: bool = False) -> dict:
         if v != ver:
             (P if dist in ("torch", "sapien") else W).append(f"{dist} {v} != verified {ver}")
 
+    # conda activation hooks (env/conda/*.sh installed into $CONDA_PREFIX/etc/conda/*.d)
+    prefix = os.environ.get("CONDA_PREFIX", "")
+    hook = Path(prefix) / "etc/conda/activate.d/~~parttwin1d_activate.sh"
+    rep["conda_hook"] = {"installed": hook.exists(), "active": os.environ.get("PARTTWIN_ENV_HOOK") == "1"}
+    if not hook.exists():
+        P.append("conda hook not installed: bash scripts/install_conda_hooks.sh, then conda deactivate && conda activate parttwin_sim")
+    elif os.environ.get("PARTTWIN_ENV_HOOK") != "1":
+        P.append("conda hook installed but not active in this shell: conda deactivate && conda activate parttwin_sim")
+    if prefix and os.path.realpath(os.environ.get("CUDA_HOME", "")) != os.path.realpath(prefix):
+        P.append(f"CUDA_HOME={os.environ.get('CUDA_HOME')} is not this env's CUDA ({prefix}); gsplat would JIT with the wrong toolkit")
+
     # CUDA
     rep["CUDA_HOME"] = os.environ.get("CUDA_HOME")
     rep["CPATH"] = os.environ.get("CPATH")
@@ -116,7 +127,7 @@ def collect(check_gsplat: bool = False) -> dict:
     rep["nvcc_version"] = subprocess.run([nvcc, "--version"], capture_output=True, text=True).stdout.strip().splitlines()[-2:] \
         if nvcc else None
     if not nvcc:
-        P.append("nvcc not on PATH (gsplat JIT needs it); source scripts/activate_sim.sh")
+        P.append("nvcc not on PATH (gsplat JIT needs the conda cuda-nvcc package)")
     elif f"release {CUDA_TOOLKIT}" not in " ".join(rep["nvcc_version"] or []):
         W.append(f"nvcc is not CUDA {CUDA_TOOLKIT}")
     import torch
@@ -165,6 +176,7 @@ def main(argv=None) -> int:
               f"  {s['module']}=={s['dist_version']}  <- {s['module_file']}")
     for dist, r in rep["runtime"].items():
         print(f"  {dist:8s} {r['version']:<14} (verified {r['expected']})  {r['file']}")
+    print(f"conda hook  {rep['conda_hook']}")
     print(f"CUDA_HOME   {rep['CUDA_HOME']}\nCPATH       {rep['CPATH']}\nnvcc        {rep['nvcc']} {rep['nvcc_version']}")
     print(f"torch CUDA  {rep['torch_cuda']}")
     print(f"gsplat ext  {rep['gsplat_extension_cache']}")

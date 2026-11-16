@@ -1,7 +1,7 @@
 # Testing
 
 ```bash
-conda activate parttwin_sim && cd ~/PArtTwin1D && source scripts/activate_sim.sh
+conda activate parttwin_sim && cd ~/PArtTwin1D
 python -m pytest -q                                              # all tests collected; opt-in tiers SKIPPED
 PARTTWIN_RUN_GPU_TESTS=1 python -m pytest -v tests/integration   # real ManiSkill/SAPIEN + gsplat CUDA
 PARTTWIN_RUN_GUI_TESTS=1 python -m pytest -v tests/gui           # real browser GUI
@@ -20,8 +20,7 @@ Skipped tests are reported as `SKIPPED`, never as passes.
 
 * `pyproject.toml` blocks ROS Jazzy's pytest plugins by name (`-p no:launch_testing …`)
   so even a bare `python -m pytest` with ROS on `PYTHONPATH` collects cleanly;
-  `scripts/activate_sim.sh` additionally unsets `PYTHONPATH` and sets
-  `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1`.
+  the env's conda activation hook additionally unsets `PYTHONPATH`.
 * `norecursedirs` excludes `legacy/`, `third_party/`, `outputs/`.
 * `tests/unit/test_imports.py` asserts: `parttwin1d` comes from `src/`, no
   `parttwin_smoke`, no Trash paths in `sys.path` or any `direct_url.json`, no eager

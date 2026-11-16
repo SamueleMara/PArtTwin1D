@@ -77,7 +77,7 @@ gsplat (same viser frontend and camera conventions).
 # Browser GUI (`parttwin gui`)
 
 ```bash
-conda activate parttwin_sim && cd ~/PArtTwin1D && source scripts/activate_sim.sh
+conda activate parttwin_sim && cd ~/PArtTwin1D
 python -m parttwin1d.cli.gui --config configs/examples/hinged_box.yaml --host 127.0.0.1 --port 8080
 # open http://127.0.0.1:8080   (Ctrl+C stops cleanly)
 ```

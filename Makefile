@@ -2,11 +2,11 @@
 SHELL := /bin/bash
 CONFIG ?= configs/examples/hinged_box.yaml
 PORT ?= 8080
-ACT := source scripts/activate_sim.sh >/dev/null &&
+ACT := @[ "$$CONDA_DEFAULT_ENV" = parttwin_sim ] && [ -n "$$PARTTWIN_ENV_HOOK" ] || { echo "conda activate parttwin_sim first (hooks: bash scripts/install_conda_hooks.sh)"; exit 1; };
 
 .PHONY: setup doctor test test-gpu gui maniskill-gui render inspect lint evidence clean-outputs
 
-setup:            ## submodules + editable --no-deps installs + gsplat JIT check
+setup:            ## conda hooks + submodules + editable --no-deps installs + gsplat JIT check
 	bash scripts/bootstrap_submodules.sh
 
 doctor:           ## provenance / compatibility report

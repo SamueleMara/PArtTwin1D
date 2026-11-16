@@ -13,8 +13,8 @@ sliders, kinematic playback, physics stepping, overlays and exports.
 ```bash
 conda activate parttwin_sim
 cd ~/PArtTwin1D
-bash scripts/bootstrap_submodules.sh            # once: submodules + editable installs + gsplat JIT
-source scripts/activate_sim.sh                  # every new shell
+bash scripts/bootstrap_submodules.sh            # once: conda hooks + submodules + editable installs + gsplat JIT
+conda deactivate && conda activate parttwin_sim # once, so this shell picks up the new hooks
 python -m parttwin1d.cli.gui --config configs/examples/hinged_box.yaml --port 8080
 # open http://127.0.0.1:8080
 
@@ -44,7 +44,8 @@ third_party/      ManiSkill @ v3.0.1, gsplat @ v1.5.3, nerfview @ 4538024 (git s
 configs/          examples/hinged_box.yaml, real_object.template.yaml, gui.defaults.yaml
 examples/         hinged_box/ (tracked synthetic fixture), demo_articulated.py
 tests/            unit/ (CPU), integration/ (real PhysX + CUDA), gui/ (real browser)
-scripts/          activate_sim.sh, bootstrap_submodules.sh, check_environment.sh, test*.sh, run_gui.sh
+scripts/          bootstrap_submodules.sh, install_conda_hooks.sh, check_environment.sh, test*.sh, run_*gui.sh
+env/conda/        activate.sh / deactivate.sh — conda hooks (CUDA_HOME, CPATH, arch list, PYTHONPATH)
 docs/             architecture, installation, coordinate_frames, urdf_and_gaussians, gui, testing,
                   third_party, IMPLEMENTATION_REPORT
 legacy/experiments/  archived smoke-era code (not importable, not collected)
