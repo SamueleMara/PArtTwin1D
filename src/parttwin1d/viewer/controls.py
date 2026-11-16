@@ -21,13 +21,13 @@ from .overlays import OVERLAY_KINDS
 from .render_callback import RENDER_MODES
 
 OVERLAY_LABELS = {
-    "link_frames": "Link frames", "joint_axes": "Joint axes + hinge", "labels": "Labels (link, q)",
+    "link_frames": "Link frames", "joint_axes": "Joint axes + hinge", "labels": "Labels above object (link, q)",
     "bounding_boxes": "Gaussian bounding boxes", "collision": "Collision geometry",
     "camera_frusta": "Calibrated camera frusta", "world_axes": "World axes",
     "debug_grid": "Debug grid (debug only, not 3DGS)",
 }
-OVERLAY_DEFAULTS = {"link_frames": True, "joint_axes": True, "labels": True, "bounding_boxes": False,
-                    "collision": False, "camera_frusta": True, "world_axes": True, "debug_grid": False}
+# Clean Gaussian view by default: overlays are debugging aids, opt-in.
+OVERLAY_DEFAULTS = {k: False for k in OVERLAY_KINDS}
 
 
 class GuiControls:

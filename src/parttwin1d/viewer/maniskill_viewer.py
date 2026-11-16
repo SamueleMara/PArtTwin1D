@@ -58,6 +58,57 @@ def window_render_camera(window, scale: float = 1.0) -> RenderCamera:
     return cam
 
 
+class OrbitController:
+    """Standard free-orbit camera (z-up): pivot, yaw, pitch, distance.
+
+    left-drag: orbit around the pivot · right/middle-drag (or shift+left): pan the
+    pivot in the image plane (scaled so the point under the cursor follows it) ·
+    wheel: zoom (multiplicative). No roll.
+    """
+
+    ORBIT_RAD_PER_PX = 0.006
+
+    def __init__(self):
+        self.center = np.zeros(3)
+        self.yaw = 0.0
+        self.pitch = 0.3
+        self.dist = 1.0
+
+    def set_from(self, eye, center):
+        eye, center = np.asarray(eye, float), np.asarray(center, float)
+        d = center - eye
+        self.dist = max(float(np.linalg.norm(d)), 1e-6)
+        d /= self.dist
+        self.center = center
+        self.yaw = float(np.arctan2(d[1], d[0]))
+        self.pitch = float(np.arcsin(np.clip(-d[2], -1, 1)))  # >0: looking down
+
+    @property
+    def forward(self):
+        cp = np.cos(self.pitch)
+        return np.array([cp * np.cos(self.yaw), cp * np.sin(self.yaw), -np.sin(self.pitch)])
+
+    @property
+    def eye(self):
+        return self.center - self.dist * self.forward
+
+    def c2w(self):
+        return look_at_c2w(self.eye, self.center, up=(0.0, 0.0, 1.0))
+
+    def orbit(self, dx, dy):
+        self.yaw -= self.ORBIT_RAD_PER_PX * dx
+        self.pitch = float(np.clip(self.pitch + self.ORBIT_RAD_PER_PX * dy, -1.55, 1.55))
+
+    def pan(self, dx, dy, height_px, fovy):
+        T = self.c2w()
+        m_per_px = 2.0 * self.dist * np.tan(fovy / 2.0) / max(height_px, 1)
+        # drag right -> scene follows the cursor -> pivot moves left (camera -X)
+        self.center = self.center + (-dx * T[:3, 0] - dy * T[:3, 1]) * m_per_px
+
+    def zoom(self, notches, min_dist=1e-3, max_dist=1e3):
+        self.dist = float(np.clip(self.dist * 0.85 ** notches, min_dist, max_dist))
+
+
 def sapien_pose_from_c2w(T_cv):
     """SAPIEN camera entity pose (x forward, y left, z up) from an OpenCV c2w."""
     import sapien
@@ -108,6 +159,8 @@ def _make_plugin_class():
         def before_render(self):
             app = self.app
             try:
+                if app._first_frame_done:
+                    app.handle_camera_input()
                 app.enforce_proxy_visibility()
                 if not app.show_gaussians:
                     if self._size != (1, 1):
@@ -211,6 +264,8 @@ class ManiSkillGaussianViewer:
         self.plugin = _make_plugin_class()(self)
         self.plugin.init(self.viewer)
         self.viewer.plugins.append(self.plugin)
+        self._install_camera_controls()
+        _, self._obj_r = self.object_center_radius()
         self._set_proxy_visibility(False)
         self.root_entity = self.env.twin.links_map[self.driver.urdf.root_links[0]]._objs[0].entity
         self._first_frame_done = False
@@ -233,44 +288,74 @@ class ManiSkillGaussianViewer:
         return ((lo + hi) / 2).cpu().numpy().astype(np.float64), float(((hi - lo) / 2).norm().item()) or 0.5
 
     # ------------------------------------------------------------- camera control
-    # All programmatic camera changes go through SAPIEN's ControlWindow camera
-    # controllers. Calling viewer.set_camera_pose() alone leaves the controller
-    # state stale, and the next mouse drag would teleport the camera away.
-    def _control_window(self):
+    # SAPIEN's ControlWindow rotates on RIGHT-drag, picks entities on left-click,
+    # re-centres its orbit on the selected link origin every frame and leaves orbit
+    # mode on pan. Its camera handlers are disabled (see _install_camera_controls)
+    # and replaced by OrbitController: left orbit, right/middle pan, wheel zoom.
+    def _install_camera_controls(self):
         from sapien.utils.viewer.control_window import ControlWindow
 
-        return next(p for p in self.viewer.plugins if isinstance(p, ControlWindow))
+        cw = next(p for p in self.viewer.plugins if isinstance(p, ControlWindow))
+        for name in ("_handle_input_mouse", "_handle_input_wasd", "_handle_input_f", "_handle_input_esc",
+                     "_handle_click", "_handle_focused_entity"):
+            setattr(cw, name, lambda *a, **k: None)
+        self.orbit = OrbitController()
+        self._override_pose = None  # exact calibrated pose until the user moves the camera
+
+    def _apply_camera(self):
+        if self._override_pose is not None:
+            self.viewer.set_camera_pose(self._override_pose)
+        else:
+            self.viewer.set_camera_pose(sapien_pose_from_c2w(self.orbit.c2w()))
+
+    def handle_camera_input(self):
+        """Called every frame (before the Gaussian layer reads the camera)."""
+        w = self.window
+        dx, dy = (float(v) for v in w.mouse_delta)
+        wheel = w.mouse_wheel_delta
+        notches = float(wheel[0]) or float(wheel[1])
+        left, right, middle = w.mouse_down(0), w.mouse_down(1), w.mouse_down(2)
+        moved = False
+        if (dx or dy) and (left or right or middle):
+            if self._override_pose is not None:  # leave the calibrated pose, keep its view
+                self._adopt_override()
+            if left and not w.shift:
+                self.orbit.orbit(dx, dy)
+            else:
+                H = int(w.size[1])
+                self.orbit.pan(dx, dy, H, float(w.fovy))
+            moved = True
+        if notches:
+            if self._override_pose is not None:
+                self._adopt_override()
+            self.orbit.zoom(notches, min_dist=0.02 * self._obj_r, max_dist=100 * self._obj_r)
+            moved = True
+        if w.key_press("f"):
+            self._frame_object()
+            moved = False
+        if moved:
+            self._apply_camera()
+
+    def _adopt_override(self):
+        from ..geometry.se3 import matrix_from_pose
+
+        T = matrix_from_pose(self._override_pose.p, self._override_pose.q)
+        eye, fwd = T[:3, 3], T[:3, 0]  # SAPIEN camera: x forward
+        c, _ = self.object_center_radius()
+        dist = max(float(np.dot(c - eye, fwd)), 0.05)
+        self.orbit.set_from(eye, eye + fwd * dist)
+        self._override_pose = None
 
     def orbit_view(self, eye, center):
-        """Orbit (arc) camera around ``center``: right-drag orbits, wheel zooms."""
-        cw = self._control_window()
-        if cw.focused_entity is not self.root_entity:
-            cw.focus_entity(self.root_entity)  # switches SAPIEN to its arc controller
-        eye, center = np.asarray(eye, float), np.asarray(center, float)
-        f = center - eye
-        dist = float(np.linalg.norm(f))
-        f /= dist
-        arc = cw.arc_camera_controller
-        arc.set_center(center)
-        arc.set_yaw_pitch(float(np.arctan2(f[1], f[0])), float(np.arcsin(np.clip(-f[2], -1, 1))))
-        arc.set_zoom(dist)
-        self.viewer.set_camera_pose(arc.pose)
-
-    def fps_view(self, pose):
-        """Free (first-person) camera at an arbitrary pose, controller re-synced."""
-        cw = self._control_window()
-        self.viewer.set_camera_pose(pose)
-        if cw.focused_entity is not None:
-            cw.focus_entity(None)  # syncs the FPS controller from the current camera pose
-        else:
-            cw._sync_fps_camera_controller()
+        self._override_pose = None
+        self.orbit.set_from(eye, center)
+        self._apply_camera()
 
     def _frame_object(self):
         c, r = self.object_center_radius()
+        self._obj_r = r
         d = np.array([1.0, -1.4, 0.9]) / np.linalg.norm([1.0, -1.4, 0.9])
-        # SAPIEN's default wheel step is 0.25 m/notch — far too coarse for
-        # tabletop objects; use 10 % of the framing distance per notch.
-        self._control_window().scroll_speed = 0.1 * 3.2 * r
+        self.window.set_camera_parameters(0.01, 100.0, 0.9)
         self.orbit_view(c + d * 3.2 * r, c)
 
     def _set_proxy_visibility(self, visible: bool):
@@ -334,10 +419,10 @@ class ManiSkillGaussianViewer:
             return
         spec = self.cfg.cameras[self.camera_index % len(self.cfg.cameras)]
         self.window.set_camera_parameters(0.01, 100.0, vertical_fov_from_K(spec.K, spec.height))
-        self.fps_view(sapien_pose_from_c2w(spec.T_world_camera))
+        self._override_pose = sapien_pose_from_c2w(spec.T_world_camera)  # exact pose (incl. roll)
+        self._apply_camera()
 
     def free_camera(self):
-        self.window.set_camera_parameters(0.01, 100.0, 0.9)
         self._frame_object()
 
     def export(self):
@@ -439,7 +524,7 @@ class ManiSkillGaussianViewer:
             f"viewer {self._fps:5.1f} fps | gsplat {ms['gsplat']:.1f} ms + upload {ms['upload']:.1f} ms"
             + (f" @ {cam.width}x{cam.height}" if cam is not None else ""),
             f"mode {'dynamics' if self.mode_index else 'kinematic'} | sim t {snap.sim_time:.2f} s | rev {snap.revision}",
-            "Gaussians are depth-composited with the SAPIEN scene in the same frame.",
+            "Mouse: left-drag orbit | right/middle-drag pan | wheel zoom | F reset view",
             # exactly ONE status line: a fixed layout keeps sliders from jumping under
             # the cursor when messages or errors appear
             (f"ERROR {self.errors[0]}" if self.errors else (self.status_lines[0] if self.status_lines else "ready"))[:95],
@@ -483,7 +568,7 @@ class ManiSkillGaussianViewer:
                 .BindIndex(self, "camera_index"),
                 R.UIButton().Label("Go to calibrated pose (pose + vertical FOV)").Callback(lambda _: self.snap_to_camera()),
             )
-        cams.append(R.UIButton().Label("Orbit object (reset view)").Callback(lambda _: self.free_camera()),
+        cams.append(R.UIButton().Label("Reset view (F)").Callback(lambda _: self.free_camera()),
                     R.UIButton().Label("Export snapshot").Callback(lambda _: self.export()))
         win.append(cams)
         return [win]

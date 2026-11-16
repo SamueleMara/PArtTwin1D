@@ -7,13 +7,15 @@ Scene graph (viser hierarchical names)::
     /cameras/<name>                    calibrated camera frusta (OpenCV c2w)
     /twin/<link>                       pose := snapshot.T_world_link[link]  (SAPIEN)
         /axes                          link frame
-        /label                         link name (+ joint q readout)
+    /labels/<link>                     callout ABOVE the object (+ leader line to the link)
         /joint_axis, /hinge            joint whose child is <link> (URDF: joint frame = child frame)
         /ply/bbox                      Gaussian AABB in the PLY frame, placed by T_link_ply
         /collision/<i>                 URDF collision primitives (wireframe)
 
 Only the per-link parent poses change per snapshot, so every overlay follows
-the PhysX link pose exactly.
+the PhysX link pose exactly. Text is never drawn on the splats: callouts are
+stacked above the object's current top and joined to their link by a thin
+leader line (recomputed per snapshot). All overlays start hidden.
 """
 from __future__ import annotations
 
@@ -69,6 +71,9 @@ class OverlayManager:
         self.handles: dict[str, list] = {k: [] for k in OVERLAY_KINDS}
         self.link_nodes: dict[str, object] = {}
         self.labels: dict[str, object] = {}
+        self._label_nodes: dict[str, tuple] = {}
+        self._corners_link: dict[str, np.ndarray] = {}
+        self.label_positions: dict[str, np.ndarray] = {}
         sc = server.scene
         self.handles["world_axes"].append(sc.add_frame("/world_axes", axes_length=0.15, axes_radius=0.004))
         g = sc.add_grid("/debug_grid", width=4, height=4, cell_size=0.1, section_size=1.0, visible=False)
@@ -79,7 +84,8 @@ class OverlayManager:
                                       aspect=cam.width / cam.height, scale=0.12, thickness=0.004,
                                       color=(40, 90, 200), wxyz=quat_from_matrix(T[:3, :3]), position=T[:3, 3])
             self.handles["camera_frusta"].append(h)
-            self.handles["labels"].append(sc.add_label(f"/cameras/{cam.name}/label", cam.name, position=(0, 0, 0)))
+            self.handles["labels"].append(sc.add_label(f"/cameras/{cam.name}/label", cam.name, position=(0, 0, 0),
+                                                       anchor="bottom-center"))
         for b, cg in zip(self.bindings, canonical):
             link = b.link
             base = f"/twin/{link}"
@@ -87,13 +93,16 @@ class OverlayManager:
             self.handles["link_frames"].append(sc.add_frame(f"{base}/axes", axes_length=0.08, axes_radius=0.0035))
             T_lp = b.T_link_ply
             lo, hi = cg.aabb()
-            # label at the top of the link's Gaussian AABB (link frame), so links
-            # sharing an origin (e.g. a hinge at the base origin) do not overlap
-            centre_link = T_lp[:3, :3] @ ((lo + hi) / 2) + T_lp[:3, 3]
-            top_link = centre_link + np.array([0.0, 0.0, 0.5 * abs((T_lp[:3, :3] @ (hi - lo))[2])])
-            lab = sc.add_label(f"{base}/label", link, position=top_link)
+            # Gaussian AABB corners in the link frame -> world AABB per snapshot
+            corners = np.array([[x, y, z] for x in (lo[0], hi[0]) for y in (lo[1], hi[1]) for z in (lo[2], hi[2])])
+            self._corners_link[link] = corners @ T_lp[:3, :3].T + T_lp[:3, 3]
+            node = sc.add_frame(f"/labels/{link}", show_axes=False)
+            lab = sc.add_label(f"/labels/{link}/text", link, anchor="bottom-center")
+            leader = sc.add_line_segments(f"/labels/{link}/leader", np.zeros((1, 2, 3), np.float32),
+                                          (90, 90, 90), thickness=1.5, thickness_units="screen")
             self.labels[link] = lab
-            self.handles["labels"].append(lab)
+            self._label_nodes[link] = (node, leader)
+            self.handles["labels"] += [node, lab, leader]
             ply_node = sc.add_frame(f"{base}/ply", show_axes=False, wxyz=quat_from_matrix(T_lp[:3, :3]),
                                     position=T_lp[:3, 3])
             self.handles["bounding_boxes"].append(ply_node)
@@ -116,9 +125,9 @@ class OverlayManager:
                     sc.add_line_segments(f"{base}/joint_axis", seg, (255, 0, 200), thickness=0.006))
                 self.handles["joint_axes"].append(
                     sc.add_icosphere(f"{base}/hinge", radius=0.012, color=(255, 0, 200)))
-        # Bounding boxes / collision off by default.
-        self.set_visible("bounding_boxes", False)
-        self.set_visible("collision", False)
+        # Clean Gaussian view by default; every overlay is opt-in (Overlays panel).
+        for k in OVERLAY_KINDS:
+            self.set_visible(k, False)
 
     def set_visible(self, kind: str, visible: bool) -> None:
         for h in self.handles[kind]:
@@ -130,8 +139,34 @@ class OverlayManager:
                 T = snapshot.T_world_link[link]
                 node.position = T[:3, 3]
                 node.wxyz = quat_from_matrix(T[:3, :3])
-            if self.label_q:
-                for j in snapshot.joints:
-                    uj = self.urdf.joints.get(j.name)
-                    if uj is not None and uj.child in self.labels:
-                        self.labels[uj.child].text = f"{uj.child}\n{j.name} = {j.q:+.4f} {j.unit}"
+            self._place_labels(snapshot)
+
+    def _place_labels(self, snapshot) -> None:
+        """Callouts stacked above the current object top, leader line to each link."""
+        world = {}
+        for link, c in self._corners_link.items():
+            T = snapshot.T_world_link[link]
+            world[link] = c @ T[:3, :3].T + T[:3, 3]
+        if not world:
+            return
+        allpts = np.concatenate(list(world.values()))
+        lo, hi = allpts.min(0), allpts.max(0)
+        size = float(np.linalg.norm(hi - lo)) or 1.0
+        top = hi[2] + 0.12 * size
+        qtxt = {}
+        if self.label_q:
+            for j in snapshot.joints:
+                uj = self.urdf.joints.get(j.name)
+                if uj is not None:
+                    qtxt[uj.child] = f"{j.name} = {j.q:+.3f} {j.unit}"
+        # order by anchor x so stacked callouts and leaders do not cross much
+        order = sorted(world, key=lambda k: world[k].mean(0)[0])
+        for i, link in enumerate(order):
+            pts = world[link]
+            anchor = np.array([*(pts.min(0)[:2] + pts.max(0)[:2]) / 2, pts.max(0)[2]])
+            pos = np.array([anchor[0], anchor[1], top + i * 0.18 * size])
+            node, leader = self._label_nodes[link]
+            node.position = pos
+            leader.points = np.array([[[0.0, 0.0, 0.0], anchor - pos]], np.float32)
+            self.labels[link].text = link + (f"  ·  {qtxt[link]}" if link in qtxt else "")
+            self.label_positions[link] = pos

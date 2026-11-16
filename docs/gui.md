@@ -35,11 +35,14 @@ How it is wired (`src/parttwin1d/viewer/maniskill_viewer.py`, `sapien_shader.py`
    composite pass blends `g.rgb + (1-g.a)·scene` wherever the Gaussians are nearer
    than SAPIEN geometry. Nothing is re-rendered while camera and state are unchanged.
 
-Controls (SAPIEN's own camera controllers, started in **orbit mode around the
-object**): **right-drag orbits**, **wheel zooms** (10 % of the framing distance per
-notch), **middle-drag pans** (SAPIEN then switches to its free-fly camera; WASD
-moves) — *Orbit object (reset view)* returns to orbit mode. Every programmatic
-camera change goes through those controllers, so the next drag never jumps.
+Controls — **standard free orbit** (SAPIEN's own camera handlers are disabled,
+because they rotate on right-drag, pick on left-click, re-centre the orbit on the
+selected link origin every frame and leave orbit mode when panning):
+**left-drag orbit** around the pivot · **right- or middle-drag (or shift+left) pan**
+(moves the pivot in the image plane, stays in orbit) · **wheel zoom** · **F** /
+*Reset view* frames the object. Drags that start on a SAPIEN/ImGui panel do not
+move the camera. *Go to calibrated pose* shows the exact sensor pose (incl. roll)
+until you next drag/zoom, which continues orbiting from that view.
 The twin articulation is pre-selected, so SAPIEN's *Articulation* window sliders
 also drive the joints and the splats follow. The **PArtTwin1D twin** panel (top
 right; position remembered per window size in `~/.sapien/imgui.ini`, fixed layout): show Gaussians, collision proxies (opaque;
@@ -91,6 +94,10 @@ plus a depth map so overlays are composited against the splats.
 
 ## Panels
 
+Overlays start **off** (clean Gaussian view). When *Labels above object* is on,
+link names and joint values are callouts stacked above the object's current top,
+each with a thin leader line to its link — never drawn on the splats.
+
 | Panel | Contents |
 |---|---|
 | Status | shared-q notice, clients, mode, snapshot revision, sim time, render resolution/latency, last orbit camera K and position, errors/warnings (render failures, CUDA OOM hint, empty alpha, command errors) |
@@ -99,7 +106,7 @@ plus a depth map so overlays are composited against the splats.
 | Physics (dynamics preview) | Mode kinematic/dynamics, Run physics, input kind (PD drive target / generalized force), value, Apply, Step ×10. In dynamics mode sliders set the drive target |
 | Camera | presets (free orbit + each calibrated camera), Go to preset pose, Center on object, *Calibrated view* (exact-K render of the selected real camera) |
 | Render | mode rgb / alpha / depth (metric colorbar, min/max) / link_id, SH degree, max resolution, background colour, occlude overlays |
-| Overlays | link frames, joint axes + hinge, labels with q, Gaussian AABBs, collision primitives, calibrated frusta, world axes, debug grid (debug only) |
+| Overlays (all off by default) | link frames, joint axes + hinge, labels above object (link, q) with leader lines, Gaussian AABBs, collision primitives, calibrated frusta, world axes, debug grid (debug only) |
 | Export | Save snapshot → `outputs/<run_id>/snapshot_*/rev*/`: orbit view (virtual K) + every calibrated camera (exact K): RGB PNG, alpha PNG, depth NPY, NPZ, link-ID, metadata JSON (K, c2w, w2c, q, T_world_link) + `state.json`; Save trajectory log |
 
 Mouse: left-drag orbit, right-drag (or shift) pan, wheel zoom.

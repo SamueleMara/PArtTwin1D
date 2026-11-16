@@ -311,3 +311,16 @@ hooks (`env/conda/`, installed by `scripts/install_conda_hooks.sh`, called from 
 (byte-identical round trip verified). Dropped as unnecessary: `PYTEST_DISABLE_PLUGIN_AUTOLOAD`
 (ROS plugins blocked in `pyproject.toml`), `MAX_JOBS`, `CC`/`CXX` (set by conda's gxx hook).
 Sections 1b/2a above describe the historical script.
+
+### Addendum 4 — free-orbit controls and overlay placement (user report)
+
+* ManiSkill window: SAPIEN's ControlWindow camera handlers replaced by a standard
+  orbit controller (`OrbitController`): left-drag orbit, right/middle-drag pan of the
+  pivot (stays in orbit), wheel zoom, F reset. Root causes of "cannot rotate/move": SAPIEN
+  rotates on right-drag, left-click picks, its orbit re-centres on the selected link origin
+  every frame, and pan leaves orbit mode. Real-input test: orbit keeps distance to the
+  pivot (< 1 mm), pan moves the pivot and orbiting continues around it, zoom 0.85^notch,
+  a drag on the panel slider sets q without moving the camera.
+* Browser GUI: overlays off by default; labels are callouts stacked above the object with
+  leader lines (test asserts they are above the object top and not overlapping).
+Tests: 75 unit, 28 integration, 22 GUI (13 browser + 9 ManiSkill window) pass.

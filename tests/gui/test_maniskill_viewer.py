@@ -201,13 +201,16 @@ def test_single_viewer_window(app):
     from sapien.utils.viewer.control_window import ControlWindow
 
     cw = next(p for p in app.viewer.plugins if isinstance(p, ControlWindow))
-    assert cw.focused_entity is app.root_entity  # orbit mode around the twin
+    # SAPIEN's camera handlers are replaced by the standard orbit controller
+    assert cw._handle_input_mouse() is None and cw._handle_click() is None
+    assert app.viewer.selected_entity is app.root_entity  # Articulation window stays on the twin
 
 
 @pytest.mark.skipif(os.environ.get("PARTTWIN_RUN_GUI_INPUT_TESTS") != "1",
                     reason="moves the real mouse pointer: set PARTTWIN_RUN_GUI_INPUT_TESTS=1")
 def test_real_mouse_orbit_zoom_pan_and_panel_slider(app):
-    """Injected X11 input (XTest) into the real window: orbit, zoom, pan, panel slider."""
+    """Injected X11 input (XTest) into the real window: left-drag orbit, right-drag pan,
+    wheel zoom, middle-drag pan, panel slider (a drag on the panel must not orbit)."""
     import threading
 
     from tests.gui._xinput import click, drag, move, sapien_windows, wheel
@@ -223,25 +226,31 @@ def test_real_mouse_orbit_zoom_pan_and_panel_slider(app):
         try:
             _, x, y, w, h, _ = sapien_windows()[0]
             vx, vy = x + w * 0.5, y + h * 0.6
-            e0 = eye()
-            drag(3, vx, vy, vx + 250, vy - 50)
+            e0, p0 = eye(), app.orbit.center.copy()
+            drag(1, vx, vy, vx + 250, vy - 60)  # LEFT drag = orbit
             time.sleep(0.4)
             e1 = eye()
-            res["orbit"] = (np.linalg.norm(e1 - e0), np.linalg.norm(e0 - C), np.linalg.norm(e1 - C),
+            res["orbit"] = (float(np.linalg.norm(e1 - e0)), float(np.linalg.norm(e0 - p0)),
+                            float(np.linalg.norm(e1 - app.orbit.center)), float(np.linalg.norm(app.orbit.center - p0)),
                             int(red_mask(picture(app)[..., :3]).sum()))
             move(vx, vy)
             wheel(3)
             time.sleep(0.4)
-            e2 = eye()
-            res["zoom"] = (np.linalg.norm(e1 - C), np.linalg.norm(e2 - C))
+            res["zoom"] = (float(np.linalg.norm(e1 - app.orbit.center)), float(app.orbit.dist))
+            c_before = app.orbit.center.copy()
+            drag(3, vx, vy, vx - 60, vy + 20, steps=40, dt=0.03)  # RIGHT drag = pan (stays in orbit mode)
+            time.sleep(0.4)
+            res["pan"] = (float(np.linalg.norm(app.orbit.center - c_before)), int(red_mask(picture(app)[..., :3]).sum()))
+            drag(1, vx, vy, vx + 80, vy)  # orbit again, around the panned pivot
+            time.sleep(0.3)
+            res["orbit_after_pan"] = float(abs(np.linalg.norm(eye() - app.orbit.center) - app.orbit.dist))
             W = int(app.window.size[0])
-            slider_x = x + (W - 430) + 10 + int(0.7 * 265)  # twin panel joint slider at ~70 %
-            click(slider_x, y + 278)  # fixed panel layout: 5 info lines, 4 options, joints header
+            panel_x = x + (W - 430) + 10
+            cam_before = eye()
+            drag(1, panel_x + 40, y + 278, panel_x + int(0.7 * 265), y + 278)  # drag ON the panel slider
             time.sleep(0.5)
             res["q"] = float(app.current_snapshot().q[0])
-            drag(2, vx, vy, vx - 30, vy + 10)
-            time.sleep(0.4)
-            res["pan"] = float(np.linalg.norm(eye() - e2))
+            res["camera_moved_by_panel_drag"] = float(np.linalg.norm(eye() - cam_before))
         except Exception as exc:  # pragma: no cover
             res["error"] = repr(exc)
         finally:
@@ -249,12 +258,14 @@ def test_real_mouse_orbit_zoom_pan_and_panel_slider(app):
 
     threading.Thread(target=inject, daemon=True).start()
     t0 = time.time()
-    while not done.is_set() and time.time() - t0 < 30:
+    while not done.is_set() and time.time() - t0 < 40:
         frame(app, 1)
     assert "error" not in res, res
-    moved, d0, d1, door_px = res["orbit"]
-    assert moved > 0.2 and abs(d1 - d0) < 0.25 * d0 and door_px > 1000  # orbited, object still in view
-    assert res["zoom"][1] < res["zoom"][0] - 0.05 and res["zoom"][1] > 0.4 * res["zoom"][0]
-    assert res["q"] > 0.3, res["q"]  # panel slider drove the joint
-    assert 0.01 < res["pan"] < 1.0  # no teleport
-    (ART / "maniskill_viewer_real_input.json").write_text(json.dumps({k: str(v) for k, v in res.items()}))
+    moved, d0, d1, pivot_shift, door_px = res["orbit"]
+    assert moved > 0.2 and abs(d1 - d0) < 1e-3 and pivot_shift < 1e-9 and door_px > 1000  # true orbit
+    assert res["zoom"][1] < 0.75 * res["zoom"][0]
+    assert 0.005 < res["pan"][0] < 0.5 and res["pan"][1] > 500, res  # pivot moved a bit, object still visible
+    assert res["orbit_after_pan"] < 1e-3
+    assert res["q"] > 0.3, res["q"]
+    assert res["camera_moved_by_panel_drag"] < 1e-6, "dragging a panel widget must not move the camera"
+    (ART / "maniskill_viewer_real_input.json").write_text(json.dumps(res, indent=2))

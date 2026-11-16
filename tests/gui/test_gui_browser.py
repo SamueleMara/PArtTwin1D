@@ -277,13 +277,33 @@ def test_play_pause_respects_q(app, page):
 def test_overlay_toggle_keeps_splats(app, page):
     open_folder(page, "Overlays (debug")
     h = app.overlays.handles["link_frames"][0]
-    assert h.visible
-    page.get_by_label("Link frames").click()
-    wait_until(lambda: not h.visible, msg="link frames hidden")
-    p = screenshot(page, "overlays_off", app)
-    assert red_door_pixels(p) > 2000  # Gaussians still rendered
+    assert not h.visible  # clean Gaussian view by default
     page.get_by_label("Link frames").click()
     wait_until(lambda: h.visible, msg="link frames shown")
+    p = screenshot(page, "overlays_on", app)
+    assert red_door_pixels(p) > 2000  # Gaussians still rendered
+    page.get_by_label("Link frames").click()
+    wait_until(lambda: not h.visible, msg="link frames hidden")
+
+
+def test_labels_are_callouts_above_the_object(app, page):
+    """Link/joint labels must not sit on the splats: stacked above the object top."""
+    page.get_by_label(re.compile("Labels above object")).click()
+    lab = app.overlays.labels["door_link"]
+    wait_until(lambda: lab.visible, msg="labels shown")
+    set_joint_via_box(page, 0.9)
+    s = wait_until(lambda: (x := app.coordinator.snapshot()) and abs(x.q[0] - 0.9) < 1e-4 and x)
+    means = app.renderer.world_means().cpu().numpy()
+    top = means[:, 2].max()
+    pos = app.overlays.label_positions
+    assert set(pos) == {"base_link", "door_link"}
+    assert all(p[2] > top + 0.05 for p in pos.values()), (pos, top)
+    assert abs(pos["door_link"][2] - pos["base_link"][2]) > 0.05  # stacked, not overlapping
+    assert "door_hinge = +0.900 rad" in lab.text
+    screenshot(page, "labels_callouts", app)
+    page.get_by_label(re.compile("Labels above object")).click()
+    set_joint_via_box(page, 0.0)
+    wait_until(lambda: abs(app.coordinator.snapshot().q[0]) < 1e-6)
 
 
 def test_gui_errors_are_surfaced(app, page):
@@ -340,6 +360,12 @@ def test_two_clients_shared_q_independent_cameras(app, browser, page):
     wait_until(lambda: len(client_ids(app)) == 2, msg="two clients")
     c1, c2 = client_ids(app)
     wait_until(lambda: latest_for(app, c2), msg="client 2 rendered")
+    # a new browser first reports viser's default camera, then applies the configured
+    # initial camera (~0.75 s later): only compare once client 2's camera has settled
+    init = np.asarray(app.server.initial_camera.position)
+    wait_until(lambda: np.allclose(app.server.get_clients()[c2].camera.position, init, atol=1e-3),
+               msg="client 2 at initial camera")
+    settle(app)
     cam2_before = app.viewer.get_camera_state(app.server.get_clients()[c2]).c2w.copy()
     box = page.locator("canvas").first.bounding_box()
     page.mouse.move(box["x"] + 400, box["y"] + 400)
