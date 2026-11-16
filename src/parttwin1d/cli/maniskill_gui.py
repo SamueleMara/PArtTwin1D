@@ -5,8 +5,8 @@
 Native desktop window (needs an X/Wayland display and Vulkan). The Gaussians are
 rendered by gsplat from the SAPIEN viewer camera every frame and depth-composited
 with the SAPIEN scene in the same frame (no streaming, no lag). Mouse: right-drag
-rotate, middle/shift-drag pan, wheel zoom (SAPIEN viewer controls). The
-"PArtTwin1D Gaussian twin" window has joint sliders, sweep/physics, cameras,
+rotate, middle-drag pan, wheel zoom (SAPIEN viewer controls). The
+"PArtTwin1D twin" window has joint sliders, sweep/physics, cameras,
 export; SAPIEN's own Articulation window also drives the joints.
 """
 from __future__ import annotations
@@ -19,8 +19,8 @@ import sys
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(prog="parttwin maniskill-gui", description=__doc__.splitlines()[0])
     p.add_argument("--config", required=True)
-    p.add_argument("--width", type=int, default=1280)
-    p.add_argument("--height", type=int, default=800)
+    p.add_argument("--width", type=int, default=1600)
+    p.add_argument("--height", type=int, default=1000)
     p.add_argument("--render-scale", type=float, default=1.0, help="gsplat layer resolution relative to the window")
     p.add_argument("--no-collision-proxies", action="store_true", help="do not add collision-shape debug visuals")
     p.add_argument("--sim-backend", default="physx_cpu", choices=("physx_cpu",))

@@ -198,21 +198,22 @@ class ManiSkillGaussianViewer:
         self._last_t = time.perf_counter()
         self._fps = 0.0
 
-        # Exactly ManiSkill's render_human() viewer creation (sapien_env.py), split so
-        # the Gaussian textures are bound before the first frame is drawn.
+        # With render_mode="human", ManiSkill's BaseEnv._reconfigure has ALREADY
+        # created its viewer (sapien_env.py: create_viewer + _setup_viewer) but not
+        # drawn it yet. Use that window — creating another one leaves a second,
+        # never-polled window that freezes ("not responding") and steals input.
         from mani_skill.utils import sapien_utils
 
-        self.env._viewer = sapien_utils.create_viewer(self.env._viewer_camera_config)
-        self.env._setup_viewer()
+        if self.env._viewer is None:  # only if ManiSkill did not create one
+            self.env._viewer = sapien_utils.create_viewer(self.env._viewer_camera_config)
+            self.env._setup_viewer()
         self.viewer = self.env._viewer
         self.plugin = _make_plugin_class()(self)
         self.plugin.init(self.viewer)
         self.viewer.plugins.append(self.plugin)
         self._set_proxy_visibility(False)
-        self._frame_object()
-        # Pre-select the articulation so SAPIEN's ArticulationWindow shows its joints.
-        # Deferred to after the first frame: SAPIEN plugins build their UI lazily.
-        self._pending_select = self.env.twin.links_map[self.driver.urdf.root_links[0]]._objs[0].entity
+        self.root_entity = self.env.twin.links_map[self.driver.urdf.root_links[0]]._objs[0].entity
+        self._first_frame_done = False
 
     # ---------------------------------------------------------------- helpers
     @property
@@ -231,10 +232,46 @@ class ManiSkillGaussianViewer:
         lo, hi = m.min(0).values, m.max(0).values
         return ((lo + hi) / 2).cpu().numpy().astype(np.float64), float(((hi - lo) / 2).norm().item()) or 0.5
 
+    # ------------------------------------------------------------- camera control
+    # All programmatic camera changes go through SAPIEN's ControlWindow camera
+    # controllers. Calling viewer.set_camera_pose() alone leaves the controller
+    # state stale, and the next mouse drag would teleport the camera away.
+    def _control_window(self):
+        from sapien.utils.viewer.control_window import ControlWindow
+
+        return next(p for p in self.viewer.plugins if isinstance(p, ControlWindow))
+
+    def orbit_view(self, eye, center):
+        """Orbit (arc) camera around ``center``: right-drag orbits, wheel zooms."""
+        cw = self._control_window()
+        if cw.focused_entity is not self.root_entity:
+            cw.focus_entity(self.root_entity)  # switches SAPIEN to its arc controller
+        eye, center = np.asarray(eye, float), np.asarray(center, float)
+        f = center - eye
+        dist = float(np.linalg.norm(f))
+        f /= dist
+        arc = cw.arc_camera_controller
+        arc.set_center(center)
+        arc.set_yaw_pitch(float(np.arctan2(f[1], f[0])), float(np.arcsin(np.clip(-f[2], -1, 1))))
+        arc.set_zoom(dist)
+        self.viewer.set_camera_pose(arc.pose)
+
+    def fps_view(self, pose):
+        """Free (first-person) camera at an arbitrary pose, controller re-synced."""
+        cw = self._control_window()
+        self.viewer.set_camera_pose(pose)
+        if cw.focused_entity is not None:
+            cw.focus_entity(None)  # syncs the FPS controller from the current camera pose
+        else:
+            cw._sync_fps_camera_controller()
+
     def _frame_object(self):
         c, r = self.object_center_radius()
         d = np.array([1.0, -1.4, 0.9]) / np.linalg.norm([1.0, -1.4, 0.9])
-        self.viewer.set_camera_pose(sapien_pose_from_c2w(look_at_c2w(c + d * 3.2 * r, c)))
+        # SAPIEN's default wheel step is 0.25 m/notch — far too coarse for
+        # tabletop objects; use 10 % of the framing distance per notch.
+        self._control_window().scroll_speed = 0.1 * 3.2 * r
+        self.orbit_view(c + d * 3.2 * r, c)
 
     def _set_proxy_visibility(self, visible: bool):
         self._show_proxies = bool(visible)
@@ -297,7 +334,7 @@ class ManiSkillGaussianViewer:
             return
         spec = self.cfg.cameras[self.camera_index % len(self.cfg.cameras)]
         self.window.set_camera_parameters(0.01, 100.0, vertical_fov_from_K(spec.K, spec.height))
-        self.viewer.set_camera_pose(sapien_pose_from_c2w(spec.T_world_camera))
+        self.fps_view(sapien_pose_from_c2w(spec.T_world_camera))
 
     def free_camera(self):
         self.window.set_camera_parameters(0.01, 100.0, 0.9)
@@ -350,19 +387,27 @@ class ManiSkillGaussianViewer:
             self.playing = self.run_physics = False
             self.report_error("update", exc)
 
+    def frame(self):
+        """One viewer frame: app updates, ManiSkill render_human, one-time setup."""
+        self.step()
+        self.env.render_human()
+        if not self._first_frame_done:
+            # SAPIEN plugins build their UI lazily on the first frame; afterwards
+            # select the twin (SAPIEN Articulation window shows its joints) and
+            # put the camera in orbit mode around the object.
+            self._first_frame_done = True
+            try:
+                self.viewer.select_entity(self.root_entity)
+                self._frame_object()
+            except Exception as exc:
+                self.report_error("initial view", exc)
+
     def run(self, max_frames: int | None = None, screenshot: str | None = None):
         n = 0
         try:
             while not self.viewer.closed:
-                self.step()
-                self.env.render_human()
+                self.frame()
                 n += 1
-                if self._pending_select is not None:
-                    entity, self._pending_select = self._pending_select, None
-                    try:
-                        self.viewer.select_entity(entity)
-                    except Exception as exc:
-                        self.report_error("select", exc)
                 if max_frames is not None and n >= max_frames:
                     if screenshot:
                         from PIL import Image
@@ -395,8 +440,16 @@ class ManiSkillGaussianViewer:
             + (f" @ {cam.width}x{cam.height}" if cam is not None else ""),
             f"mode {'dynamics' if self.mode_index else 'kinematic'} | sim t {snap.sim_time:.2f} s | rev {snap.revision}",
             "Gaussians are depth-composited with the SAPIEN scene in the same frame.",
-        ] + self.status_lines + [f"ERROR {e}" for e in self.errors]
-        win = R.UIWindow().Label("PArtTwin1D Gaussian twin").Pos(10, 440).Size(430, 560)
+            # exactly ONE status line: a fixed layout keeps sliders from jumping under
+            # the cursor when messages or errors appear
+            (f"ERROR {self.errors[0]}" if self.errors else (self.status_lines[0] if self.status_lines else "ready"))[:95],
+        ]
+        # Right edge, below the title bar, so the viewport centre stays free for the mouse.
+        # ImGui persists window positions in ~/.sapien/imgui.ini by window ID; keying
+        # the ID by window size keeps a position saved for another size from putting
+        # the panel off-screen or over the viewport (user moves are still remembered).
+        W, H = (int(v) for v in self.window.size)
+        win = R.UIWindow().Label(f"PArtTwin1D twin##{W}x{H}").Pos(max(10, W - 430), 30).Size(420, 480)
         for line in info:
             win.append(R.UIDisplayText().Text(line))
         win.append(
@@ -414,7 +467,7 @@ class ManiSkillGaussianViewer:
                 .Callback((lambda name: lambda p: self.set_joint(name, p.value))(j.name)))
         joints.append(R.UIButton().Label("Reset to q0").Callback(lambda _: self.reset()))
         win.append(joints)
-        pb = R.UISection().Label("Kinematic sweep / physics").Expanded(True)
+        pb = R.UISection().Label("Kinematic sweep / physics").Expanded(False)
         pb.append(
             R.UICheckbox().Label("Play sweep (kinematic)").Bind(self, "playing"),
             R.UISliderFloat().Label("Speed").Min(0.1).Max(4.0).Bind(self, "play_speed"),
@@ -423,14 +476,14 @@ class ManiSkillGaussianViewer:
             R.UISliderFloat().Label("Joint 0 force/torque").Min(-5.0).Max(5.0).Bind(self, "force_value"),
         )
         win.append(pb)
-        cams = R.UISection().Label("Cameras / export").Expanded(True)
+        cams = R.UISection().Label("Cameras / export").Expanded(False)
         if self.cfg.cameras:
             cams.append(
                 R.UIOptions().Style("select").Label("Calibrated").Items([c.name for c in self.cfg.cameras])
                 .BindIndex(self, "camera_index"),
                 R.UIButton().Label("Go to calibrated pose (pose + vertical FOV)").Callback(lambda _: self.snap_to_camera()),
             )
-        cams.append(R.UIButton().Label("Free camera / center object").Callback(lambda _: self.free_camera()),
+        cams.append(R.UIButton().Label("Orbit object (reset view)").Callback(lambda _: self.free_camera()),
                     R.UIButton().Label("Export snapshot").Callback(lambda _: self.export()))
         win.append(cams)
         return [win]

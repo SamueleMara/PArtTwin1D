@@ -23,8 +23,7 @@ ART = ROOT / "outputs" / "test_artifacts"
 
 def frame(app, n=1):
     for _ in range(n):
-        app.step()
-        app.env.render_human()
+        app.frame()
 
 
 def picture(app, name="Color"):
@@ -185,3 +184,77 @@ def test_frame_rate_and_export(app):
     assert fps > 20, fps
     out = app.export()
     assert (out / "viewer_composited.png").exists() and (out / "front_oblique_meta.json").exists()
+
+
+def test_single_viewer_window(app):
+    """Regression: ManiSkill already creates the viewer when render_mode='human';
+    a second window was never polled (froze, 'not responding', swallowed input)."""
+    import shutil
+
+    if not shutil.which("xwininfo"):
+        pytest.skip("xwininfo not available")
+    from tests.gui._xinput import sapien_windows
+
+    frame(app, 2)
+    wins = sapien_windows()
+    assert len(wins) == 1, wins
+    from sapien.utils.viewer.control_window import ControlWindow
+
+    cw = next(p for p in app.viewer.plugins if isinstance(p, ControlWindow))
+    assert cw.focused_entity is app.root_entity  # orbit mode around the twin
+
+
+@pytest.mark.skipif(os.environ.get("PARTTWIN_RUN_GUI_INPUT_TESTS") != "1",
+                    reason="moves the real mouse pointer: set PARTTWIN_RUN_GUI_INPUT_TESTS=1")
+def test_real_mouse_orbit_zoom_pan_and_panel_slider(app):
+    """Injected X11 input (XTest) into the real window: orbit, zoom, pan, panel slider."""
+    import threading
+
+    from tests.gui._xinput import click, drag, move, sapien_windows, wheel
+
+    app.reset()
+    app.free_camera()
+    frame(app, 3)
+    C, _ = app.object_center_radius()
+    eye = lambda: np.asarray(app.window.get_camera_model_matrix())[:3, 3].copy()
+    res, done = {}, threading.Event()
+
+    def inject():
+        try:
+            _, x, y, w, h, _ = sapien_windows()[0]
+            vx, vy = x + w * 0.5, y + h * 0.6
+            e0 = eye()
+            drag(3, vx, vy, vx + 250, vy - 50)
+            time.sleep(0.4)
+            e1 = eye()
+            res["orbit"] = (np.linalg.norm(e1 - e0), np.linalg.norm(e0 - C), np.linalg.norm(e1 - C),
+                            int(red_mask(picture(app)[..., :3]).sum()))
+            move(vx, vy)
+            wheel(3)
+            time.sleep(0.4)
+            e2 = eye()
+            res["zoom"] = (np.linalg.norm(e1 - C), np.linalg.norm(e2 - C))
+            W = int(app.window.size[0])
+            slider_x = x + (W - 430) + 10 + int(0.7 * 265)  # twin panel joint slider at ~70 %
+            click(slider_x, y + 278)  # fixed panel layout: 5 info lines, 4 options, joints header
+            time.sleep(0.5)
+            res["q"] = float(app.current_snapshot().q[0])
+            drag(2, vx, vy, vx - 30, vy + 10)
+            time.sleep(0.4)
+            res["pan"] = float(np.linalg.norm(eye() - e2))
+        except Exception as exc:  # pragma: no cover
+            res["error"] = repr(exc)
+        finally:
+            done.set()
+
+    threading.Thread(target=inject, daemon=True).start()
+    t0 = time.time()
+    while not done.is_set() and time.time() - t0 < 30:
+        frame(app, 1)
+    assert "error" not in res, res
+    moved, d0, d1, door_px = res["orbit"]
+    assert moved > 0.2 and abs(d1 - d0) < 0.25 * d0 and door_px > 1000  # orbited, object still in view
+    assert res["zoom"][1] < res["zoom"][0] - 0.05 and res["zoom"][1] > 0.4 * res["zoom"][0]
+    assert res["q"] > 0.3, res["q"]  # panel slider drove the joint
+    assert 0.01 < res["pan"] < 1.0  # no teleport
+    (ART / "maniskill_viewer_real_input.json").write_text(json.dumps({k: str(v) for k, v in res.items()}))

@@ -35,14 +35,25 @@ How it is wired (`src/parttwin1d/viewer/maniskill_viewer.py`, `sapien_shader.py`
    composite pass blends `g.rgb + (1-g.a)·scene` wherever the Gaussians are nearer
    than SAPIEN geometry. Nothing is re-rendered while camera and state are unchanged.
 
-Controls: SAPIEN viewer mouse (right-drag rotate, middle/shift pan, wheel zoom) and
-its windows (the twin articulation is pre-selected, so SAPIEN's *Articulation*
-window sliders also drive the joints and the splats follow). The
-**PArtTwin1D Gaussian twin** window: show Gaussians, collision proxies (opaque;
+Controls (SAPIEN's own camera controllers, started in **orbit mode around the
+object**): **right-drag orbits**, **wheel zooms** (10 % of the framing distance per
+notch), **middle-drag pans** (SAPIEN then switches to its free-fly camera; WASD
+moves) — *Orbit object (reset view)* returns to orbit mode. Every programmatic
+camera change goes through those controllers, so the next drag never jumps.
+The twin articulation is pre-selected, so SAPIEN's *Articulation* window sliders
+also drive the joints and the splats follow. The **PArtTwin1D twin** panel (top
+right; position remembered per window size in `~/.sapien/imgui.ini`, fixed layout): show Gaussians, collision proxies (opaque;
 they hide the splats inside them), render scale, SH degree, joint sliders
 (kinematic set / dynamics PD target), sweep, kinematic/dynamics mode, run physics,
 joint-0 force, calibrated-camera pose, free camera, export (composited viewer
 frame + Gaussian layer + every calibrated camera with exact K + state).
+
+Stability fixes (verified with injected real X11 mouse input, `PARTTWIN_RUN_GUI_INPUT_TESTS=1`):
+the viewer ManiSkill creates for `render_mode="human"` is reused (a second, never-polled
+window used to freeze as "not responding" and swallow input); camera changes no longer
+leave SAPIEN's controllers stale (drags teleported the camera away from the object); the
+panel no longer lands over the viewport from a stale saved position; its layout no longer
+shifts when messages appear.
 
 Measured (RTX 4070 Laptop, 960×720, `tests/gui/test_maniskill_viewer.py`):
 orbit **35 fps** with the layer re-rendered every frame (SAPIEN frame ≈12 ms,

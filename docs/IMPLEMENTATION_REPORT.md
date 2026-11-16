@@ -283,3 +283,19 @@ source scripts/activate_sim.sh && python -m parttwin1d.cli.gui --config configs/
   would downgrade gsplat 1.5.3→1.4.0, numpy 2.4.6→1.26.4, viser 1.1.1→0.2.7.
 
 ![](images/maniskill_viewer_q0_q1.2.png)
+
+### Addendum 2 — ManiSkill viewer stability/interactivity (user report: "not stable, not interactive")
+
+Root causes found with injected X11 input (XTest) and window inspection (`xwininfo`):
+1. **Two windows**: with `render_mode="human"` ManiSkill's `_reconfigure` already creates the
+   viewer; a second one was created → one never-polled window froze ("not responding") and could
+   take the input. Fix: reuse `env._viewer`. Test: exactly one SAPIEN window.
+2. **Camera teleport on first drag**: `viewer.set_camera_pose()` without updating SAPIEN's
+   ControlWindow controllers → the next drag applied a stale controller pose (1.4 m jump, object
+   lost). Fix: orbit (arc) mode focused on the twin, all camera changes through the controllers,
+   object-scaled wheel step.
+3. **Panel over the viewport / off-screen**: ImGui restored a saved position from another window
+   size. Fix: panel ID keyed by window size, default top-right. Layout fixed (one status line).
+Real-input test (opt-in, moves the pointer): orbit keeps the object in view, zoom 1.70→1.24 m in
+3 notches, panel slider click q→1.088 rad, pan 0.16 m; 71–73 fps at 960×720–1600×1000.
+Browser GUI (`parttwin gui`, viser + nerfview) unchanged and still passing (12/12).
