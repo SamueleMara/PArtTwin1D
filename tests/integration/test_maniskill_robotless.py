@@ -85,3 +85,28 @@ def test_dynamics_preview_is_separate_and_physical(results):
     assert results["base_deviation_after_dynamics"] < 1e-5           # fixed base stays fixed
     assert results["zero_force_drift"] < 1e-3                        # vertical hinge: no gravity torque
     assert results["positive_torque_q"] > 0.5 + 1e-3                 # +torque opens the door
+
+
+def test_passive_joint_model_is_explicit(results):
+    """No hidden PhysX defaults: URDF damping, no spring, zero friction coefficient / link damping."""
+    p = results["passive"]
+    assert p["stiffness"] == 0.0
+    assert p["damping"] == pytest.approx(p["urdf_damping"], rel=1e-6)
+    assert p["link_angular_damping"] == 0.0
+    if p["joint_friction_coeff"] is not None:
+        assert p["joint_friction_coeff"] == 0.0
+
+
+def test_free_torque_matches_analytic(results):
+    """I q'' = tau - c q' (closed form) — regression for the hidden PD spring in torque mode."""
+    assert results["free_torque_rel_err"] < 0.01, results["free_torque_rel_err"]
+
+
+def test_pd_matches_ode(results):
+    assert results["pd_vs_ode_max_abs"] < 2e-3, results["pd_vs_ode_max_abs"]
+
+
+def test_joint_limits_and_target_clamp(results):
+    assert results["limit_upper_q"] == pytest.approx(1.57, abs=2e-3)
+    assert results["limit_lower_q"] == pytest.approx(0.0, abs=2e-3)
+    assert "clamped to 1.57" in results["clamp_note"]

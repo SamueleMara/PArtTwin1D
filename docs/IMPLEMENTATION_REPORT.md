@@ -324,3 +324,20 @@ Sections 1b/2a above describe the historical script.
 * Browser GUI: overlays off by default; labels are callouts stacked above the object with
   leader lines (test asserts they are above the object top and not overlapping).
 Tests: 75 unit, 28 integration, 22 GUI (13 browser + 9 ManiSkill window) pass.
+
+### Addendum 5 — physics fixes (user report from the browser GUI)
+
+Log: `switch to dynamics mode before running physics`, then `door_hinge=10.0 rad outside URDF
+limits` on every tick. Causes and fixes (verified identical on physx_cpu and physx_cuda):
+* UX: *Run physics* in kinematic mode was an error → now switches to dynamics. The single
+  ambiguous "Input value" defaulted to a PD **position** target (10 → 10 rad) → split into
+  *Force/torque [N·m|N]* and *PD target [rad|m]*; PD targets are clamped to the URDF limits and
+  the clamp is reported (persistently) instead of raising every tick.
+* Physics: "torque" mode kept the PD spring (k=40, re-targeted per control step), so it was
+  not free dynamics (1 N·m·1 s: 0.598 rad vs ≥ 0.744 even with d=4); the config drive
+  overwrote URDF damping (4.0 vs 0.1); PhysX's silent defaults (joint friction coefficient 0.05,
+  link damping 0.05) were active; SAPIEN 3.0.3 never applies URDF friction. Now: passive joint =
+  URDF damping only, free/PD drive switched at runtime, PhysX extras explicit (default 0).
+* Validation (`tests/integration`): free torque vs closed form 0.17 %, PD vs ODE 0.2 mrad, limits
+  hold under ±10 N·m, clamp note; browser test replays the user session with no errors.
+Tests: 76 unit, 36 integration, 14 browser GUI pass.

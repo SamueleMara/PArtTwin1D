@@ -63,10 +63,18 @@ class SimSettings:
     backend: str = "physx_cpu"  # physx_cpu | physx_cuda
     sim_freq: int = 500
     control_freq: int = 50
-    # Default PD joint drive used by the explicit "dynamics preview" mode only.
+    # PD joint drive used ONLY while a PD target is the dynamics input; damping is
+    # added on top of the URDF <dynamics damping> (which is always applied).
     drive_stiffness: float = 50.0
     drive_damping: float = 5.0
     drive_force_limit: float = 100.0
+    # PhysX extras, explicit (PhysX defaults would silently be 0.05 each).
+    # joint_friction is PhysX's dimensionless joint friction COEFFICIENT (scales
+    # joint reaction forces) — not URDF Coulomb friction in N·m, which PhysX
+    # does not model.
+    joint_friction: float = 0.0
+    link_linear_damping: float = 0.0
+    link_angular_damping: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -113,4 +121,5 @@ LINK_KEYS = {"ply", "T_link_ply", "notes"}
 CAMERA_KEYS = {"name", "width", "height", "K", "T_world_camera", "distortion", "notes"}
 RENDER_KEYS = {"background_rgb", "sh_degree", "near_plane", "far_plane", "alpha_threshold"}
 VIEWER_KEYS = {"host", "port", "preview_width", "preview_height", "max_resolution", "jpeg_quality", "playback_hz"}
-SIM_KEYS = {"backend", "sim_freq", "control_freq", "drive_stiffness", "drive_damping", "drive_force_limit"}
+SIM_KEYS = {"backend", "sim_freq", "control_freq", "drive_stiffness", "drive_damping", "drive_force_limit",
+            "joint_friction", "link_linear_damping", "link_angular_damping"}

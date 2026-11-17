@@ -29,9 +29,16 @@ config file.
 * `initial_q` defaults to 0 clipped into the limits.
 * **Kinematic preview** sets q (and zero qvel) — no time passes.
 * **Dynamics preview** steps PhysX (`env.step(None)`) under an explicit input:
-  PD joint drive target (`sim.drive_stiffness/damping/force_limit`, set before
-  GPU init) or a generalized joint force; with a force input the drive target
-  tracks q (pure damping). Gravity, URDF damping/friction and inertia apply.
+  * **free joint** (default; optional generalized force/torque): drive stiffness 0,
+    damping = URDF `<dynamics damping>` → `I(q)·q̈ = τ − c·q̇` (+ gravity, contacts,
+    joint limits). Verified against the closed form (0.17 % of displacement).
+  * **PD target**: PhysX implicit drive, stiffness `sim.drive_stiffness`, damping
+    URDF + `sim.drive_damping`, force limit `sim.drive_force_limit`; targets clamped
+    into the URDF limits (reported). Verified against the ODE (max 0.2 mrad).
+  * Not modelled: URDF Coulomb `<dynamics friction>` (SAPIEN 3.0.3 never applies it;
+    PhysX's joint *friction coefficient* is a different, dimensionless quantity).
+    PhysX extras are explicit config: `sim.joint_friction`, `sim.link_linear_damping`,
+    `sim.link_angular_damping` (default 0; PhysX would silently use 0.05).
 
 ## Checking a real export
 

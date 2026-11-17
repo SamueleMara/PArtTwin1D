@@ -103,7 +103,7 @@ each with a thin leader line to its link — never drawn on the splats.
 | Status | shared-q notice, clients, mode, snapshot revision, sim time, render resolution/latency, last orbit camera K and position, errors/warnings (render failures, CUDA OOM hint, empty alpha, command errors) |
 | Joints | one slider per active URDF joint (units, URDF limits in hint), numeric box, q readout with zero/non-zero and limits, *Reset to q0* |
 | Kinematic sweep playback | joint, Play / Pause / Step, Loop, Speed. Manual slider input pauses the sweep |
-| Physics (dynamics preview) | Mode kinematic/dynamics, Run physics, input kind (PD drive target / generalized force), value, Apply, Step ×10. In dynamics mode sliders set the drive target |
+| Physics (dynamics preview) | Mode, **Run physics** (switches to dynamics automatically), Joint, **Force/torque [N·m \| N]** + *Apply* (free joint), **PD target [rad \| m]** + *Apply* (clamped to URDF limits, reported), Step ×10, active-input readout. Dynamics starts as a free joint with no external force; in dynamics mode the joint sliders set PD targets |
 | Camera | presets (free orbit + each calibrated camera), Go to preset pose, Center on object, *Calibrated view* (exact-K render of the selected real camera) |
 | Render | mode rgb / alpha / depth (metric colorbar, min/max) / link_id, SH degree, max resolution, background colour, occlude overlays |
 | Overlays (all off by default) | link frames, joint axes + hinge, labels above object (link, q) with leader lines, Gaussian AABBs, collision primitives, calibrated frusta, world axes, debug grid (debug only) |

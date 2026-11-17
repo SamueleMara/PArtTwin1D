@@ -397,10 +397,31 @@ class ManiSkillGaussianViewer:
             self._snap_sig = sig
         return self._snap
 
+    # ---------------------------------------------------------------- mode
+    @property
+    def mode_index(self) -> int:
+        return getattr(self, "_mode_index", 0)
+
+    @mode_index.setter
+    def mode_index(self, v) -> None:
+        """0 kinematic, 1 dynamics. Entering either resets inputs; dynamics starts
+        as FREE motion with no external force (no hidden PD hold)."""
+        v = int(v)
+        if v == getattr(self, "_mode_index", None):
+            return
+        self._mode_index = v
+        self.playing = False
+        self._drive_target = {}
+        self.force_value = 0.0
+        if getattr(self, "driver", None) is not None:
+            self.driver.set_drive_mode("free")
+        self.status_lines = ["dynamics: free joint, no external force" if v else "kinematic preview"]
+
     # ---------------------------------------------------------------- actions
     def set_joint(self, name, value):
         try:
             if self.mode_index == 1:
+                self.force_value = 0.0  # a PD target replaces a force input
                 self._drive_target = {**getattr(self, "_drive_target", {}), name: float(value)}
             else:
                 self.playing = False
@@ -451,6 +472,8 @@ class ManiSkillGaussianViewer:
         self._last_t = now
         self._fps = 0.9 * self._fps + 0.1 * (1.0 / dt if dt > 0 else 0.0)
         try:
+            if self.run_physics and self.mode_index == 0:
+                self.mode_index = 1  # "Run physics" implies dynamics mode
             if self.playing and self.mode_index == 0:
                 j = next(j for j in self.driver.joints if j.bounded)
                 self._phase = (self._phase + dt * self.play_speed / 4.0) % 1.0
@@ -463,11 +486,15 @@ class ManiSkillGaussianViewer:
                     f = np.zeros(self.driver.dof)
                     f[0] = self.force_value
                     self.driver.step_dynamics(n, joint_force=f)
-                else:
+                elif tgt:
                     q = self.driver.get_q()
                     for name, v in tgt.items():
                         q[self.driver.joint_index[name]] = v
                     self.driver.step_dynamics(n, drive_target=q)
+                    if self.driver.last_clamp_note:
+                        self.status_lines = [self.driver.last_clamp_note]
+                else:
+                    self.driver.step_dynamics(n)  # free passive motion
         except Exception as exc:
             self.playing = self.run_physics = False
             self.report_error("update", exc)
@@ -558,7 +585,8 @@ class ManiSkillGaussianViewer:
             R.UISliderFloat().Label("Speed").Min(0.1).Max(4.0).Bind(self, "play_speed"),
             R.UIOptions().Style("select").Label("Mode").Items(["kinematic", "dynamics"]).BindIndex(self, "mode_index"),
             R.UICheckbox().Label("Run physics (dynamics)").Bind(self, "run_physics"),
-            R.UISliderFloat().Label("Joint 0 force/torque").Min(-5.0).Max(5.0).Bind(self, "force_value"),
+            R.UISliderFloat().Label("Joint 0 force/torque [N·m|N] (free joint)").Min(-5.0).Max(5.0)
+            .Bind(self, "force_value"),
         )
         win.append(pb)
         cams = R.UISection().Label("Cameras / export").Expanded(False)

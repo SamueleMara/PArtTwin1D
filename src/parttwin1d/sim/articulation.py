@@ -4,9 +4,19 @@
                qvel, and on GPU apply + update articulation kinematics + fetch.
                No time passes; this is NOT a simulated trajectory.
 ``dynamics``   advance PhysX with ``env.step(None)`` while an explicit,
-               labelled external input acts on the joints: either a PD joint
-               drive target or a generalized joint force (``qf``). Gravity,
-               URDF inertia/damping/friction and contacts are simulated.
+               labelled external input acts on the joints:
+
+               * ``free`` (generalized force/torque input, also zero input):
+                 drive stiffness 0, damping = URDF <dynamics damping> ->
+                 I(q) q'' = tau - c q' (+ gravity, contacts, joint limits).
+               * ``pd`` (drive target input): implicit PhysX PD drive with the
+                 configured stiffness k and damping c_URDF + d, target clamped
+                 into the URDF limits.
+
+               Drive properties are switched at runtime (works on physx_cpu and
+               physx_cuda). URDF Coulomb <dynamics friction> is NOT modelled
+               (PhysX has no equivalent); PhysX's own joint friction coefficient
+               and link damping are explicit config values (default 0).
 """
 from __future__ import annotations
 
@@ -60,6 +70,10 @@ class ArticulationDriver:
             self.joints.append(JointInfo(i, j.name, uj.type, uj.unit, float(lim[i, 0]), float(lim[i, 1]),
                                          uj.child, uj.axis.copy()))
         self.joint_index = {j.name: j.index for j in self.joints}
+        # passive URDF damping as installed by SAPIEN's URDF loader
+        self.passive_damping = [float(j.damping.reshape(-1)[0]) for j in self._active]
+        self.drive_mode = "free"
+        self.last_clamp_note = ""
         self.sim_time = 0.0
         self.revision = 0
         self.q0 = self.get_q()
@@ -127,8 +141,23 @@ class ArticulationDriver:
         self.set_q_kinematic(q)
 
     def reset_to_q0(self) -> None:
+        self.set_drive_mode("free")
         self.set_q_kinematic(self.q0)
         self.sim_time = 0.0
+
+    def clamp_to_limits(self, q):
+        """Clamp a PD target into the URDF limits; returns (q, note)."""
+        q = np.asarray(q, np.float64).reshape(self.dof).copy()
+        if not np.isfinite(q).all():
+            raise ValueError(f"non-finite joint values {q}")
+        notes = []
+        for j in self.joints:
+            if j.bounded and not (j.lower <= q[j.index] <= j.upper):
+                v = float(np.clip(q[j.index], j.lower, j.upper))
+                notes.append(f"{j.name} target {q[j.index]:g} {j.unit} clamped to {v:g} "
+                             f"(URDF limits [{j.lower:g}, {j.upper:g}])")
+                q[j.index] = v
+        return q, "; ".join(notes)
 
     # ----------------------------------------------------------------- dynamics
     def _set_drive_targets(self, qt) -> None:
@@ -136,26 +165,47 @@ class ArticulationDriver:
         if self.gpu:
             self.env.scene.px.gpu_apply_articulation_target_position()
 
+    def set_drive_mode(self, mode: str) -> None:
+        """'free': stiffness 0, URDF damping. 'pd': configured PD on top of URDF damping."""
+        if mode == self.drive_mode:
+            return
+        if mode not in ("free", "pd"):
+            raise ValueError(f"drive mode must be 'free' or 'pd', got {mode!r}")
+        sim = self.cfg.sim
+        for c, j in zip(self.passive_damping, self._active):
+            if mode == "pd":
+                j.set_drive_properties(sim.drive_stiffness, c + sim.drive_damping, sim.drive_force_limit)
+            else:
+                j.set_drive_properties(0.0, c, 3.4e38)
+        self.drive_mode = mode
+
     def step_dynamics(self, n_control_steps: int = 1, *, drive_target=None, joint_force=None) -> None:
         """Advance PhysX by n control steps under an explicit external input.
 
-        drive_target: q* for the PD joint drives (stiffness/damping from config).
-        joint_force:  generalized joint force/torque [D] (N or N*m); when given,
-                      drive targets track the current q (pure damping).
+        drive_target: q* for the PD joint drives ('pd' mode), clamped to the
+                      URDF limits (reported in ``last_clamp_note``).
+        joint_force:  generalized joint force/torque [D] (N or N·m) on a FREE
+                      joint ('free' mode: no spring, URDF damping only).
+        Neither:      free passive motion.
         """
         import torch
 
         if drive_target is not None and joint_force is not None:
             raise ValueError("choose either drive_target or joint_force")
         dev = self.env.device
+        if drive_target is not None:
+            q_star, self.last_clamp_note = self.clamp_to_limits(drive_target)
+            self.set_drive_mode("pd")
+            self._set_drive_targets(torch.as_tensor(q_star[None], dtype=torch.float32, device=dev))
+            f = np.zeros(self.dof)
+        else:
+            self.last_clamp_note = ""
+            self.set_drive_mode("free")
+            f = np.zeros(self.dof) if joint_force is None else np.asarray(joint_force, np.float64).reshape(self.dof)
+            if not np.isfinite(f).all():
+                raise ValueError(f"non-finite joint force {f}")
+        qf = torch.as_tensor(f[None], dtype=torch.float32, device=dev)
         for _ in range(int(n_control_steps)):
-            if drive_target is not None:
-                self._set_drive_targets(torch.as_tensor(self._check_q(drive_target)[None], dtype=torch.float32, device=dev))
-                qf = torch.zeros((1, self.dof), dtype=torch.float32, device=dev)
-            else:
-                self._set_drive_targets(self.art.get_qpos().clone())
-                f = np.zeros(self.dof) if joint_force is None else np.asarray(joint_force, np.float64).reshape(self.dof)
-                qf = torch.as_tensor(f[None], dtype=torch.float32, device=dev)
             self.art.set_qf(qf)
             if self.gpu:
                 self.env.scene.px.gpu_apply_articulation_qf()

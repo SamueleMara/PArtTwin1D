@@ -47,9 +47,10 @@ class PlaybackState:
 @dataclass
 class DynamicsState:
     running: bool = False
-    input_kind: str = "drive"   # "drive" (PD target) | "force" (generalized force)
+    input_kind: str = "force"   # "force" (free joint + generalized force, default 0) | "drive" (PD target)
     drive_target: dict = field(default_factory=dict)
     joint_force: dict = field(default_factory=dict)
+    last_input_note: str = ""   # persists until the next input (e.g. target clamped to limits)
 
 
 @dataclass(frozen=True)
@@ -232,7 +233,7 @@ class SimulationCoordinator:
         self.driver.set_joint_kinematic(j.name, self._sweep_q(j))
         return f"sweep {j.name}"
 
-    def _dyn_step(self, n: int) -> None:
+    def _dyn_step(self, n: int) -> str:
         d = self.driver
         dy = self.dynamics
         if dy.input_kind == "drive":
@@ -240,13 +241,24 @@ class SimulationCoordinator:
             for name, v in dy.drive_target.items():
                 q[d.joint_index[name]] = v
             d.step_dynamics(n, drive_target=q)
-        else:
-            import numpy as np
+            return d.last_clamp_note
+        import numpy as np
 
-            f = np.zeros(d.dof)
-            for name, v in dy.joint_force.items():
-                f[d.joint_index[name]] = v
-            d.step_dynamics(n, joint_force=f)
+        f = np.zeros(d.dof)
+        for name, v in dy.joint_force.items():
+            f[d.joint_index[name]] = v
+        d.step_dynamics(n, joint_force=f)
+        return ""
+
+    def _enter_dynamics(self) -> None:
+        """Dynamics starts as FREE motion with zero external input (no hidden PD hold)."""
+        self.playback.playing = False
+        self.mode = "dynamics"
+        self.dynamics.input_kind = "force"
+        self.dynamics.joint_force.clear()
+        self.dynamics.drive_target.clear()
+        self.dynamics.last_input_note = ""
+        self.driver.set_drive_mode("free")
 
     def _apply(self, kind, args, rid) -> str:
         d = self.driver
@@ -257,6 +269,8 @@ class SimulationCoordinator:
             dy.running = False
             dy.drive_target.clear()
             dy.joint_force.clear()
+            dy.input_kind = "force"
+            dy.last_input_note = ""
             pb.phase = 0.0
             d.reset_to_q0()
             note = "reset to q0"
@@ -279,8 +293,7 @@ class SimulationCoordinator:
                 pb.playing = False
                 note = self._advance_playback(args[0])
             else:
-                self._dyn_step(args[0])
-                note = "physics step"
+                note = self._dyn_step(args[0]) or "physics step"
         elif kind == "loop":
             pb.loop = args[0]
         elif kind == "speed":
@@ -290,32 +303,46 @@ class SimulationCoordinator:
         elif kind == "mode":
             if args[0] not in ("kinematic", "dynamics"):
                 raise ValueError(f"unknown mode {args[0]}")
-            pb.playing = False
             dy.running = False
-            self.mode = args[0]
-            if self.mode == "dynamics":
-                q = d.get_q()
-                dy.drive_target = {j.name: float(q[j.index]) for j in d.joints}
+            if args[0] == "dynamics":
+                self._enter_dynamics()
+            else:
+                pb.playing = False
+                self.mode = "kinematic"
+                d.set_drive_mode("free")
             note = f"mode -> {self.mode}"
         elif kind == "physics_run":
-            if self.mode != "dynamics" and args[0]:
-                raise ValueError("switch to dynamics mode before running physics")
+            switched = args[0] and self.mode != "dynamics"
+            if switched:
+                self._enter_dynamics()
             dy.running = args[0]
-            note = "physics running" if dy.running else "physics paused"
+            note = ("switched to dynamics mode; " if switched else "") + ("physics running" if dy.running else "physics paused")
         elif kind == "physics_step":
-            if self.mode != "dynamics":
-                raise ValueError("physics stepping requires dynamics mode")
-            self._dyn_step(args[0])
-            note = f"physics +{args[0]} control steps"
+            switched = self.mode != "dynamics"
+            if switched:
+                self._enter_dynamics()
+            note = self._dyn_step(args[0]) or ("switched to dynamics mode; " if switched else "") + f"physics +{args[0]} control steps"
         elif kind == "dyn_input":
             kind_in, joint, value = args
             if kind_in not in ("drive", "force"):
                 raise ValueError("dynamics input must be 'drive' or 'force'")
             if joint not in d.joint_index:
                 raise ValueError(f"unknown joint {joint}")
+            if self.mode != "dynamics":
+                self._enter_dynamics()
             dy.input_kind = kind_in
-            (dy.drive_target if kind_in == "drive" else dy.joint_force)[joint] = value
-            note = f"dynamics input {kind_in} {joint}={value:g}"
+            note = ""
+            if kind_in == "drive":
+                q = d.get_q()
+                q[d.joint_index[joint]] = value
+                q_c, note = d.clamp_to_limits(q)  # report clamping now, not every tick
+                value = float(q_c[d.joint_index[joint]])
+                dy.drive_target[joint] = value
+                note = note or f"PD target {joint} = {value:g}"
+            else:
+                dy.joint_force[joint] = value
+                note = f"free joint, generalized force {joint} = {value:g}"
+            dy.last_input_note = note
         else:
             raise ValueError(f"unknown command {kind!r}")
         return note
@@ -361,9 +388,16 @@ class SimulationCoordinator:
                             self.playback.playing = False
                             notes.append("sweep paused by manual joint input")
                         if self.mode == "dynamics":
+                            q = self.driver.get_q()
                             for name, (v, _) in targets.items():
-                                self.dynamics.drive_target[name] = v
+                                q[self.driver.joint_index[name]] = v
+                            q, clamp = self.driver.clamp_to_limits(q)
+                            for name in targets:
+                                self.dynamics.drive_target[name] = float(q[self.driver.joint_index[name]])
                             self.dynamics.input_kind = "drive"
+                            self.dynamics.last_input_note = clamp or "PD target from joint slider"
+                            if clamp:
+                                notes.append(clamp)
                             if not self.dynamics.running:
                                 notes.append("drive target set (physics paused)")
                         else:
@@ -384,8 +418,7 @@ class SimulationCoordinator:
                             notes.append(self._advance_playback(1))
                         if self.dynamics.running:
                             steps = max(1, round(self.tick_s / self.driver.env.control_timestep))
-                            self._dyn_step(steps)
-                            notes.append("physics running")
+                            notes.append(self._dyn_step(steps) or "physics running")
                     except Exception as exc:
                         self.playback.playing = False
                         self.dynamics.running = False

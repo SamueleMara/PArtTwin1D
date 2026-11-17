@@ -86,7 +86,13 @@ def _parse_sim(d: dict) -> SimSettings:
         drive_stiffness=float(d.get("drive_stiffness", ss.drive_stiffness)),
         drive_damping=float(d.get("drive_damping", ss.drive_damping)),
         drive_force_limit=float(d.get("drive_force_limit", ss.drive_force_limit)),
+        joint_friction=float(d.get("joint_friction", ss.joint_friction)),
+        link_linear_damping=float(d.get("link_linear_damping", ss.link_linear_damping)),
+        link_angular_damping=float(d.get("link_angular_damping", ss.link_angular_damping)),
     )
+    if min(out.drive_stiffness, out.drive_damping, out.drive_force_limit, out.joint_friction,
+           out.link_linear_damping, out.link_angular_damping) < 0:
+        raise ConfigError("sim: drive/friction/damping parameters must be >= 0")
     if out.sim_freq % out.control_freq:
         raise ConfigError("sim: sim_freq must be an integer multiple of control_freq")
     return out

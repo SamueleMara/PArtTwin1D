@@ -307,10 +307,39 @@ def test_labels_are_callouts_above_the_object(app, page):
 
 
 def test_gui_errors_are_surfaced(app, page):
-    open_folder(page, "Physics (dynamics preview)")
-    page.get_by_label("Run physics").click()
-    wait_until(lambda: "switch to dynamics mode" in page.content(), msg="error text in GUI")
+    rid = app.coordinator.submit("mode", "bogus")  # invalid command reaches the sim owner
+    app.coordinator.wait_for(lambda s: s.request_id >= rid)
+    wait_until(lambda: "unknown mode bogus" in page.content(), msg="error text in GUI")
     assert app.coordinator.alive
+
+
+def test_physics_user_session_regression(app, page):
+    """User report: 'Run physics' in kinematic mode and value 10 -> errors every tick.
+    Now: Run physics switches to dynamics; 10 N·m drives the free door to its limit;
+    a PD target of 10 rad is clamped to the URDF limit and reported, never an error."""
+    open_folder(page, "Physics (dynamics preview)")
+    n_err = len(app.coordinator.errors)
+    page.get_by_label("Run physics").click()
+    wait_until(lambda: app.coordinator.mode == "dynamics" and app.coordinator.dynamics.running, msg="auto dynamics")
+    box = page.get_by_label("Force/torque [N·m | N]").first
+    box.fill("10")
+    box.press("Enter")
+    page.get_by_role("button", name="Apply force/torque (free joint)").click()
+    wait_until(lambda: app.coordinator.snapshot().q[0] > 1.569, timeout=10, msg="door driven to the upper limit")
+    time.sleep(0.5)
+    assert app.coordinator.snapshot().q[0] <= 1.5701  # limit holds under constant torque
+    tgt = page.get_by_label(re.compile(r"PD target")).first
+    tgt.fill("10")
+    tgt.press("Enter")
+    page.get_by_role("button", name=re.compile("Apply PD target")).click()
+    wait_until(lambda: "clamped to 1.57" in page.content(), msg="clamp reported in GUI")
+    assert app.coordinator.dynamics.drive_target["door_hinge"] == pytest.approx(1.57, abs=1e-6)
+    assert len(app.coordinator.errors) == n_err, [e.message for e in list(app.coordinator.errors)[n_err:]]
+    page.get_by_label("Run physics").click()
+    wait_until(lambda: not app.coordinator.dynamics.running)
+    app.coordinator.set_mode("kinematic")
+    app.coordinator.reset()
+    wait_until(lambda: app.coordinator.mode == "kinematic" and abs(app.coordinator.snapshot().q[0]) < 1e-6)
 
 
 def test_dynamics_mode_from_gui(app, page):

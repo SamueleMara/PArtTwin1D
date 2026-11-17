@@ -56,6 +56,17 @@ class FakeDriver:
     def reset_to_q0(self):
         self.set_q_kinematic(self.q0)
 
+    last_clamp_note = ""
+    drive_mode = "free"
+
+    def set_drive_mode(self, mode):
+        self._own()
+        self.drive_mode = mode
+
+    def clamp_to_limits(self, q):
+        q = np.clip(np.asarray(q, float), 0.0, 1.5)
+        return q, ""
+
     def step_dynamics(self, n, drive_target=None, joint_force=None):
         self._own()
         self.sim_time += 0.02 * n
@@ -161,3 +172,17 @@ def test_bounded_command_queue():
 def test_stop_closes_driver_in_owner_thread(coord):
     coord.stop()
     assert coord.fake.closed and not coord.alive
+
+
+def test_run_physics_switches_to_dynamics_and_clamps_targets(coord):
+    seen = []
+    coord.subscribe_errors(seen.append)
+    rid = coord.set_physics_running(True)  # from kinematic mode: must not be an error
+    s = coord.wait_for(lambda s: s.request_id >= rid)
+    assert coord.mode == "dynamics" and coord.dynamics.running and coord.dynamics.input_kind == "force"
+    assert "switched to dynamics" in s.note
+    rid = coord.set_dynamics_input("drive", "door_hinge", 10.0)
+    coord.wait_for(lambda s: s.request_id >= rid)
+    assert coord.dynamics.drive_target["door_hinge"] == 1.5  # clamped by the driver's limits
+    coord.set_physics_running(False)
+    assert not seen, [e.message for e in seen]

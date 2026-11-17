@@ -113,10 +113,17 @@ def _env_class():
             T = cfg.T_world_root
             builder.initial_pose = sapien.Pose(p=T[:3, 3].tolist(), q=quat_from_matrix(T[:3, :3]).tolist())
             self.twin = builder.build(name="parttwin_object", fix_root_link=cfg.fixed_base)
-            # Drive properties must be set before GPU initialization.
+            # Passive joint dynamics stay as SAPIEN's URDF loader set them:
+            # drive stiffness 0, drive damping = URDF <dynamics damping> (viscous).
+            # The PD drive is only engaged by ArticulationDriver in dynamics mode.
+            # PhysX extras are made explicit instead of PhysX's silent 0.05 defaults.
             s = cfg.sim
             for j in self.twin.get_active_joints():
-                j.set_drive_properties(s.drive_stiffness, s.drive_damping, s.drive_force_limit)
+                j.set_friction(s.joint_friction)
+            for link in self.twin.links:
+                for obj in link._objs:
+                    obj.linear_damping = s.link_linear_damping
+                    obj.angular_damping = s.link_angular_damping
 
         def _initialize_episode(self, env_idx, options):
             q0 = initial_qpos(self.twin, self._twin_config.initial_q)

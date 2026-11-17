@@ -158,26 +158,35 @@ class GuiControls:
     def _build_dynamics(self):
         gui = self.server.gui
         cfg = self.app.cfg.sim
-        names = [j.name for j in self.coord.joints()]
+        joints = self.coord.joints()
+        names = [j.name for j in joints]
         with gui.add_folder("Physics (dynamics preview)", expand_by_default=False):
             gui.add_markdown(
-                f"PhysX stepping with an **explicit external input**: PD joint drive "
-                f"(k={cfg.drive_stiffness:g}, d={cfg.drive_damping:g}, |f|≤{cfg.drive_force_limit:g}) "
-                f"or a generalized joint force. Gravity, URDF inertia/damping/friction simulated. "
-                f"Sim {cfg.sim_freq} Hz / control {cfg.control_freq} Hz.")
+                f"PhysX at {cfg.sim_freq} Hz (control {cfg.control_freq} Hz). **Free joint**: only URDF damping "
+                f"(+ gravity, contacts, joint limits); a generalized force/torque may be applied. **PD target**: "
+                f"joint drive k={cfg.drive_stiffness:g}, d=URDF+{cfg.drive_damping:g}, |f|≤{cfg.drive_force_limit:g}; "
+                f"targets are clamped to the URDF limits. In dynamics mode the joint sliders set PD targets. "
+                f"URDF Coulomb friction is not modelled by PhysX.")
             self.dyn_mode = gui.add_dropdown("Mode", ("kinematic", "dynamics"), initial_value="kinematic")
-            self.dyn_run = gui.add_checkbox("Run physics", False)
-            self.dyn_kind = gui.add_dropdown("Input", ("drive", "force"), initial_value="drive",
-                                             hint="drive: PD target q*; force: generalized force/torque")
-            self.dyn_joint = gui.add_dropdown("Input joint", tuple(names) or ("–",), initial_value=names[0] if names else "–")
-            self.dyn_value = gui.add_number("Input value (rad|m or N·m|N)", initial_value=0.0, step=0.01)
-            apply_b = gui.add_button("Apply input")
+            self.dyn_run = gui.add_checkbox("Run physics", False, hint="switches to dynamics mode if needed")
+            self.dyn_joint = gui.add_dropdown("Joint", tuple(names) or ("–",), initial_value=names[0] if names else "–")
+            self.dyn_force = gui.add_number("Force/torque [N·m | N]", initial_value=0.0, step=0.1,
+                                            hint="generalized joint force on a FREE joint (N·m revolute, N prismatic)")
+            apply_f = gui.add_button("Apply force/torque (free joint)")
+            j0 = joints[0] if joints else None
+            self.dyn_target = gui.add_number("PD target [rad | m]", initial_value=0.0, step=0.01,
+                                             hint=(f"clamped to URDF limits, e.g. {j0.name}: [{j0.lower:g}, {j0.upper:g}] {j0.unit}"
+                                                   if j0 else None))
+            apply_t = gui.add_button("Apply PD target")
             step_b = gui.add_button("Step physics ×10")
+            self.dyn_md = gui.add_markdown("")
 
             self.dyn_mode.on_update(lambda e: e.client and self._safe(self.coord.set_mode, self.dyn_mode.value))
             self.dyn_run.on_update(lambda e: e.client and self._safe(self.coord.set_physics_running, self.dyn_run.value))
-            apply_b.on_click(lambda e: self._safe(self.coord.set_dynamics_input, self.dyn_kind.value,
-                                                  self.dyn_joint.value, float(self.dyn_value.value)))
+            apply_f.on_click(lambda e: self._safe(self.coord.set_dynamics_input, "force", self.dyn_joint.value,
+                                                  float(self.dyn_force.value)))
+            apply_t.on_click(lambda e: self._safe(self.coord.set_dynamics_input, "drive", self.dyn_joint.value,
+                                                  float(self.dyn_target.value)))
             step_b.on_click(lambda e: self._safe(self.coord.physics_step, 10))
 
     def sync_dynamics(self, snap):
@@ -185,6 +194,20 @@ class GuiControls:
             self.dyn_mode.value = self.coord.mode
         if self.dyn_run.value != self.coord.dynamics.running:
             self.dyn_run.value = self.coord.dynamics.running
+        dy = self.coord.dynamics
+        if self.coord.mode != "dynamics":
+            txt = "Kinematic preview: q is set directly, no time passes."
+        elif dy.input_kind == "drive" and dy.drive_target:
+            txt = "Active input: **PD target** " + ", ".join(f"`{k}` → {v:+.4f}" for k, v in dy.drive_target.items())
+        else:
+            forces = {k: v for k, v in dy.joint_force.items() if v}
+            txt = "Active input: **free joint**" + (
+                ", generalized force " + ", ".join(f"`{k}` = {v:+g}" for k, v in forces.items()) if forces else ", no external force")
+        txt += f"  \nsim t = {snap.sim_time:.2f} s · " + ("running" if dy.running else "paused")
+        if dy.last_input_note and self.coord.mode == "dynamics":
+            txt += f"  \n_{dy.last_input_note}_"
+        if self.dyn_md.content != txt:
+            self.dyn_md.content = txt
 
     # ------------------------------------------------------------- cameras
     def _build_camera(self):

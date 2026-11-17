@@ -96,6 +96,44 @@ def main(backend: str, cfg_path: str) -> dict:
         d.step_dynamics(1, joint_force=[1.0])
     out["positive_torque_q"] = float(d.get_q()[0])
 
+    # --- passive model + analytic / ODE validation (no hidden springs or damping) ---
+    from scipy.integrate import solve_ivp
+
+    j0 = d.art.get_active_joints()[0]
+    out["passive"] = {"stiffness": float(j0.stiffness.reshape(-1)[0]), "damping": d.passive_damping[0],
+                      "urdf_damping": d.urdf.joints["door_hinge"].damping,
+                      "joint_friction_coeff": float(j0._objs[0].friction) if not env.gpu_sim_enabled else None,
+                      "link_angular_damping": float(d.art.links[1]._objs[0].angular_damping)}
+    I = 0.025 + 1.0 * 0.265 ** 2  # door izz about its COM + m r^2 (hinge axis z, URDF inertial)
+    c = d.passive_damping[0]
+    dt = env.control_timestep
+    d.set_joint_kinematic("door_hinge", 0.5)
+    ts, qs = [], []
+    for k in range(50):
+        d.step_dynamics(1, joint_force=[0.02])
+        ts.append((k + 1) * dt)
+        qs.append(float(d.get_q()[0]))
+    ts = np.array(ts)
+    qa = 0.5 + (0.02 / c) * (ts - (I / c) * (1 - np.exp(-c * ts / I)))
+    out["free_torque_rel_err"] = float(np.max(np.abs(np.array(qs) - qa)) / (qa[-1] - 0.5))
+    kp, kd = cfg.sim.drive_stiffness, cfg.sim.drive_damping
+    d.set_joint_kinematic("door_hinge", 0.5)
+    qs = []
+    for _ in range(100):
+        d.step_dynamics(1, drive_target=[1.0])
+        qs.append(float(d.get_q()[0]))
+    sol = solve_ivp(lambda t, y: [y[1], (-kp * (y[0] - 1.0) - (c + kd) * y[1]) / I], (0, 2.0), [0.5, 0.0],
+                    t_eval=np.arange(1, 101) * dt, rtol=1e-9, atol=1e-12)
+    out["pd_vs_ode_max_abs"] = float(np.max(np.abs(np.array(qs) - sol.y[0])))
+    d.set_joint_kinematic("door_hinge", 0.5)
+    d.step_dynamics(150, joint_force=[10.0])
+    out["limit_upper_q"] = float(d.get_q()[0])
+    d.step_dynamics(150, joint_force=[-10.0])
+    out["limit_lower_q"] = float(d.get_q()[0])
+    d.step_dynamics(1, drive_target=[10.0])
+    out["clamp_note"] = d.last_clamp_note
+    d.set_drive_mode("free")
+
     # reconfigure / reset keeps the robot-free scene valid
     env.reset(seed=1, options={"reconfigure": True})
     d2 = ArticulationDriver(env, cfg)
