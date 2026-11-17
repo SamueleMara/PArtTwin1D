@@ -46,7 +46,6 @@ class GuiRenderOptions:
     depth_max: float = 4.0
     sh_degree: int | None = None
     occlude_overlays: bool = True
-    depth_every_frame: bool = False  # True when scene meshes (robot) must be occluded while moving
 
 
 @dataclass(frozen=True)
@@ -150,7 +149,7 @@ class ViewerRenderCallback:
             # frame. Send it only with nerfview's settled "high" frame (rendered
             # ~0.2 s after the camera/scene stops changing); while moving, frames
             # go out as JPEG only and overlays draw on top.
-            settled = opt.depth_every_frame or getattr(worker, "_state", "high") == "high"
+            settled = getattr(worker, "_state", "high") == "high"
             if not (opt.occlude_overlays and settled):
                 return img
             d = torch.nan_to_num(res.depth, nan=VISER_MAX_DEPTH).clamp_max(VISER_MAX_DEPTH)

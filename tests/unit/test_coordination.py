@@ -1,7 +1,7 @@
 """SimulationCoordinator scheduling semantics with a deterministic stand-in driver.
 
 This is a MOCKED unit test of the threading/coalescing logic only; the same
-coordinator against real ManiSkill is exercised in tests/integration and tests/gui.
+coordinator against real ManiSkill is exercised by the web viewer tests in tests/gui.
 """
 import threading
 import time
@@ -140,17 +140,6 @@ def test_idle_does_not_busy_loop(coord):
     assert coord.publish_count == n
 
 
-def test_dynamics_mode_routes_slider_to_drive(coord):
-    coord.set_mode("dynamics")
-    coord.wait_for(lambda s: s.mode == "dynamics")
-    rid = coord.submit_joint("door_hinge", 1.0)
-    coord.wait_for(lambda s: s.request_id >= rid)
-    assert coord.snapshot().q[0] == 0.0                    # no teleport in dynamics mode
-    coord.physics_step(5)
-    s = coord.wait_for(lambda s: s.sim_time > 0)
-    assert 0 < s.q[0] <= 1.0
-
-
 def test_bounded_command_queue():
     gate = threading.Event()
 
@@ -175,15 +164,10 @@ def test_stop_closes_driver_in_owner_thread(coord):
     assert coord.fake.closed and not coord.alive
 
 
-def test_run_physics_switches_to_dynamics_and_clamps_targets(coord):
+
+def test_physics_commands_are_not_part_of_the_web_viewer(coord):
     seen = []
     coord.subscribe_errors(seen.append)
-    rid = coord.set_physics_running(True)  # from kinematic mode: must not be an error
-    s = coord.wait_for(lambda s: s.request_id >= rid)
-    assert coord.mode == "dynamics" and coord.dynamics.running and coord.dynamics.input_kind == "force"
-    assert "switched to dynamics" in s.note
-    rid = coord.set_dynamics_input("drive", "door_hinge", 10.0)
+    rid = coord.submit("physics_run", True)
     coord.wait_for(lambda s: s.request_id >= rid)
-    assert coord.dynamics.drive_target["door_hinge"] == 1.5  # clamped by the driver's limits
-    coord.set_physics_running(False)
-    assert not seen, [e.message for e in seen]
+    assert seen and "parttwin gui" in seen[-1].message

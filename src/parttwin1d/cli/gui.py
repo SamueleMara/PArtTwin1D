@@ -1,47 +1,51 @@
-"""Launch the live interactive 3D Gaussian GUI.
+"""Default GUI: ManiSkill's own viewer with the per-link Gaussians composited in.
 
-    python -m parttwin1d.cli.gui --config configs/examples/hinged_box.yaml --port 8080
-    # open http://127.0.0.1:8080
+The full tool — simulation, physics, robot, interaction — running exactly the
+environment used for training (``PArtTwin-v1``, see ``parttwin1d.envs``). For a
+lightweight browser view of the splats only, use ``parttwin web``.
 
-Remote machine: keep the default 127.0.0.1 binding and forward the port:
-    ssh -N -L 8080:127.0.0.1:8080 user@workstation
+    python -m parttwin1d.cli.gui --config configs/examples/hinged_box_panda.yaml
+
+Native desktop window (needs an X/Wayland display and Vulkan). The Gaussians are
+rendered by gsplat from the SAPIEN viewer camera every frame and depth-composited
+with the SAPIEN scene in the same frame (no streaming, no lag). Mouse: right-drag
+rotate, middle-drag pan, wheel zoom (SAPIEN viewer controls). The
+"PArtTwin1D twin" window has joint sliders, sweep/physics, cameras,
+export; SAPIEN's own Articulation window also drives the joints.
 """
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 
 
-def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="parttwin gui", description=__doc__.splitlines()[0])
-    p.add_argument("--config", required=True, help="object config (.yaml/.json)")
-    p.add_argument("--host", default=None, help="bind address (default from config: 127.0.0.1)")
-    p.add_argument("--port", type=int, default=None, help="port (default from config: 8080)")
-    p.add_argument("--sim-backend", choices=("physx_cpu", "physx_cuda"), default=None)
-    p.add_argument("--max-res", type=int, default=None, help="max live render resolution (longest side)")
-    p.add_argument("--out", default="outputs", help="export root; files go to <out>/<run_id>/")
-    p.add_argument("--run-id", default=None)
-    return p
-
-
 def main(argv=None) -> int:
-    args = build_parser().parse_args(argv)
+    p = argparse.ArgumentParser(prog="parttwin gui", description=__doc__.splitlines()[0])
+    p.add_argument("--config", required=True)
+    p.add_argument("--width", type=int, default=1600)
+    p.add_argument("--height", type=int, default=1000)
+    p.add_argument("--render-scale", type=float, default=1.0, help="gsplat layer resolution relative to the window")
+    p.add_argument("--no-collision-proxies", action="store_true", help="do not add collision-shape debug visuals")
+    p.add_argument("--sim-backend", default="physx_cpu", choices=("physx_cpu",))
+    p.add_argument("--out", default="outputs")
+    p.add_argument("--frames", type=int, default=None, help="exit after N frames (automation)")
+    p.add_argument("--screenshot", default=None, help="with --frames: save the composited viewer frame")
+    args = p.parse_args(argv)
+    if not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
+        print("ERROR: no display (DISPLAY/WAYLAND_DISPLAY unset). For a remote/headless splat view use `parttwin web`.",
+              file=sys.stderr)
+        return 2
     from ..config import load_config
-    from ..viewer.server import GuiApp
+    from ..viewer.maniskill_viewer import ManiSkillGaussianViewer
 
     cfg = load_config(args.config)
-    host = args.host or cfg.viewer.host
-    if host not in ("127.0.0.1", "localhost", "::1"):
-        print(f"WARNING: binding {host!r} exposes the GUI beyond this machine.", file=sys.stderr)
-    app = GuiApp(cfg, host=host, port=args.port, sim_backend=args.sim_backend, max_res=args.max_res,
-                 out_dir=args.out, run_id=args.run_id)
-    requested = args.port or cfg.viewer.port
-    if app.port != requested:
-        print(f"WARNING: port {requested} is in use; viser bound {app.port} instead.", file=sys.stderr, flush=True)
-    print(f"[parttwin gui] {cfg.object_name}: {app.renderer.gaussian_count} Gaussians, "
-          f"links {list(app.renderer.link_names)}, joints {[j.name for j in app.coordinator.joints()]}", flush=True)
-    print(f"[parttwin gui] open {app.url}  (Ctrl+C to stop; exports -> {app.out_dir})", flush=True)
-    app.run()
+    app = ManiSkillGaussianViewer(cfg, width=args.width, height=args.height, render_scale=args.render_scale,
+                                  collision_proxies=not args.no_collision_proxies, out_dir=args.out,
+                                  sim_backend=args.sim_backend)
+    print(f"[parttwin gui] {cfg.object_name}: {app.renderer.gaussian_count} Gaussians in the ManiSkill "
+          f"viewer (shader pack {app.shader_pack}); close the window to exit", flush=True)
+    app.run(max_frames=args.frames, screenshot=args.screenshot)
     return 0
 
 

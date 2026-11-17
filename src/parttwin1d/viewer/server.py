@@ -1,4 +1,7 @@
-"""Live interactive 3D GUI host: viser + nerfview (pinned) + gsplat + ManiSkill.
+"""Web splat viewer host (``parttwin web``): viser + nerfview (pinned) + gsplat.
+
+Kinematic only: ManiSkill/SAPIEN provides exact link poses for the joint values;
+physics, robots and training are in the default ManiSkill GUI (``parttwin gui``).
 
 Threads
 -------
@@ -80,6 +83,12 @@ class GuiApp:
         from ..sim.articulation import ArticulationDriver
         from ..sim.env import create_env
 
+        if cfg.robot is not None:
+            import dataclasses
+
+            print(f"[parttwin web] note: robot '{cfg.robot.uid}' ignored — the web viewer shows the object "
+                  "splats only; robots/physics are in `parttwin gui`", flush=True)
+            cfg = dataclasses.replace(cfg, robot=None)
         self.cfg = cfg
         self.verbose = verbose
         self.run_id = run_id or time.strftime(f"gui_{cfg.object_name}_%Y%m%d_%H%M%S")
@@ -118,20 +127,6 @@ class GuiApp:
         cams = [RenderCamera.from_spec(c) for c in cfg.cameras]
         self.overlays = OverlayManager(self.server, self.urdf, cfg.links, self.renderer.scene.canonical, cams)
         self.overlays.update(self.coordinator.snapshot())
-        self.robot_view = None
-        snap0 = self.coordinator.snapshot()
-        if snap0.robot_q is not None:
-            from .robot_view import RobotMeshes
-
-            self.robot_view = RobotMeshes(self.server, self.coordinator.driver.robot.agent.urdf_path,
-                                          list(snap0.T_world_robot_link))
-            self.robot_view.update(snap0)
-            # robot meshes must be occluded by splats (and vice versa) also while orbiting
-            self.render_cb.options.depth_every_frame = True
-            c, r = self.object_center(), self.object_radius()
-            self.server.initial_camera.look_at = tuple(c)
-            self.server.initial_camera.position = tuple(
-                c + np.array([1.0, -1.4, 0.9]) / np.linalg.norm([1.0, -1.4, 0.9]) * 3.2 * r)
 
         from .controls import GuiControls
 
@@ -158,13 +153,8 @@ class GuiApp:
 
     def _scene_bounds(self):
         m = self.renderer.world_means()
-        lo = m.min(0).values.detach().cpu().numpy().astype(np.float64)
-        hi = m.max(0).values.detach().cpu().numpy().astype(np.float64)
-        snap = self.coordinator.snapshot()
-        if getattr(self, "robot_view", None) is not None and snap is not None and snap.T_world_robot_link:
-            pts = np.array([T[:3, 3] for T in snap.T_world_robot_link.values()])
-            lo, hi = np.minimum(lo, pts.min(0)), np.maximum(hi, pts.max(0))
-        return lo, hi
+        return (m.min(0).values.detach().cpu().numpy().astype(np.float64),
+                m.max(0).values.detach().cpu().numpy().astype(np.float64))
 
     def object_center(self) -> np.ndarray:
         lo, hi = self._scene_bounds()
@@ -178,11 +168,7 @@ class GuiApp:
     def _on_snapshot(self, snap):
         # Called in the simulation owner thread after each publish.
         self.overlays.update(snap)
-        if self.robot_view is not None:
-            self.robot_view.update(snap)
         self.controls.sync_joints(snap)
-        self.controls.sync_robot(snap)
-        self.controls.sync_dynamics(snap)
         self.viewer.safe_rerender()
         self.request_calibrated_render()
 

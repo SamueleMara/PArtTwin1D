@@ -16,7 +16,20 @@ def drag(b, x0, y0, x1, y1, steps=25, dt=0.02):
 def click(x, y): move(x, y); time.sleep(0.15); button(1, True); time.sleep(0.08); button(1, False); time.sleep(0.2)
 def wheel(n, up=True):
     for _ in range(n): button(4 if up else 5, True); button(4 if up else 5, False); time.sleep(0.03)
-def sapien_windows():
+def window_pid(wid):
+    out = subprocess.run(["xprop", "-id", wid, "_NET_WM_PID"], capture_output=True, text=True).stdout
+    try:
+        return int(out.strip().split("=")[-1])
+    except ValueError:
+        return None
+
+
+def sapien_windows(pid=None):
+    """SAPIEN viewer windows; with pid, only those owned by that process."""
+    return [w for w in _all_sapien_windows() if pid is None or window_pid(w[0]) == pid]
+
+
+def _all_sapien_windows():
     tree = subprocess.run(["xwininfo", "-root", "-tree"], capture_output=True, text=True).stdout
     out = []
     for l in tree.splitlines():

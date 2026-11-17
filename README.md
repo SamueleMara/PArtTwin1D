@@ -15,12 +15,34 @@ conda activate parttwin_sim
 cd ~/PArtTwin1D
 bash scripts/bootstrap_submodules.sh            # once: conda hooks + submodules + editable installs + gsplat JIT
 conda deactivate && conda activate parttwin_sim # once, so this shell picks up the new hooks
-python -m parttwin1d.cli.gui --config configs/examples/hinged_box.yaml --port 8080
-# open http://127.0.0.1:8080
+# DEFAULT — ManiSkill GUI: simulation, physics, robot, the same env used for training
+python -m parttwin1d.cli.gui --config configs/examples/hinged_box_panda.yaml
 
-# or: Gaussians inside ManiSkill's own SAPIEN viewer (desktop window, zero-lag compositing)
-python -m parttwin1d.cli.maniskill_gui --config configs/examples/hinged_box.yaml
+# Web splat viewer (viser, browser): just look at / render the Gaussians
+python -m parttwin1d.cli.web --config configs/examples/hinged_box.yaml --port 8080
+# open http://127.0.0.1:8080
 ```
+
+| | `parttwin gui` (default) | `parttwin web` |
+|---|---|---|
+| for | everything: simulation, physics, robot, interaction, training env | visualizing the splats, simple rendering |
+| window | ManiSkill's own viewer (desktop) | browser (works over SSH) |
+| contents | Gaussians depth-composited with SAPIEN (robot, collision proxies) | Gaussians only; kinematic joint sliders, render modes, calibrated views, export |
+
+## Training
+
+The ManiSkill GUI runs `PArtTwin-v1`, registered with ManiSkill / gymnasium:
+
+```python
+import gymnasium as gym
+import parttwin1d.envs  # registers PArtTwin-v1
+env = gym.make("PArtTwin-v1", config_path="configs/examples/hinged_box_panda.yaml",
+               num_envs=16, sim_backend="physx_cuda", obs_mode="state", render_mode=None)
+```
+
+Tested: 1 env on `physx_cpu`, 4 vectorized envs on `physx_cuda` (state obs `[N, 20]`,
+`pd_joint_pos` actions `[N, 8]`). Reward/success are not defined yet (`reward_mode="none"`),
+and no PPO is implemented.
 
 Other commands (`parttwin <cmd>` is the same as `python -m parttwin1d.cli.<cmd>`):
 
@@ -34,7 +56,7 @@ PARTTWIN_RUN_GPU_TESTS=1 python -m pytest -v tests/integration   # real PhysX + 
 PARTTWIN_RUN_GUI_TESTS=1 python -m pytest -v tests/gui           # real browser (system Chrome)
 ```
 
-`make setup | doctor | test | test-gpu | gui | maniskill-gui | render | inspect | evidence` wrap the same.
+`make setup | doctor | test | test-gpu | gui | web | render | inspect | evidence` wrap the same.
 
 ## Layout
 
@@ -71,10 +93,10 @@ robot:
   initial_qpos: rest         # agent keyframe or explicit list
 ```
 
-Both GUIs show it (browser: robot `.glb` meshes posed from PhysX, depth-composited with
-the splats; ManiSkill window: SAPIEN meshes) with per-joint sliders: kinematic mode
-teleports, dynamics mode sets PD targets the robot tracks under physics — it can push
-the object (tested: door opened 0 → 0.93 rad by contact).
+The ManiSkill GUI shows it (SAPIEN meshes, depth-composited with the splats) with
+per-joint sliders: kinematic mode teleports, dynamics mode sets PD targets the robot
+tracks under physics — it can push the object (tested: door opened 0 → 0.93 rad by
+contact). The web viewer ignores the `robot:` block (splats only).
 
 Scope today: one articulated object + optional ManiSkill robot; no background Gaussians, no PPO.
 Gsplat images/exports contain the object only (robot state is in the metadata).

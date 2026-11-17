@@ -1,20 +1,18 @@
-# Live interactive 3D GUIs
+# GUIs — roles
 
-Two front-ends share the same `ArticulatedGaussianRenderer` and ManiSkill env:
-
-| | `parttwin maniskill-gui` (desktop) | `parttwin gui` (browser) |
+| | **`parttwin gui`** — default | **`parttwin web`** — splat viewer |
 |---|---|---|
+| Role | everything: simulation, physics, robot, interaction; runs the training env `PArtTwin-v1` | visualizing the Gaussians and simple rendering |
 | Window | **ManiSkill's own viewer** (`env._viewer`, `sapien.utils.Viewer`) | viser web page (nerfview @ 4538024) |
 | Gaussians ↔ camera | rendered from the SAPIEN viewer camera **in the same frame**, depth-composited with the SAPIEN scene → zero lag | streamed JPEG, ≈12 ms behind overlays |
-| SAPIEN scene | collision proxies, joint axes, SAPIEN Articulation / Transform / Scene windows | — |
+| Physics / robot | free joint + torque, PD targets, robot sliders (kinematic / PD), contacts | none — kinematic joint values only (link poses still from SAPIEN); `robot:` ignored |
 | Remote / headless | needs display + Vulkan | yes (SSH port forward) |
-| Physics backend | `physx_cpu` | `physx_cpu`, `physx_cuda` |
 | Calibrated cameras | pose + vertical FOV (exact K in exports) | exact-K panel + exports |
 
-## ManiSkill viewer (`parttwin maniskill-gui`)
+## ManiSkill GUI (`parttwin gui`, default)
 
 ```bash
-python -m parttwin1d.cli.maniskill_gui --config configs/examples/hinged_box.yaml   # or: make maniskill-gui
+python -m parttwin1d.cli.gui --config configs/examples/hinged_box_panda.yaml   # or: make gui
 ```
 
 How it is wired (`src/parttwin1d/viewer/maniskill_viewer.py`, `sapien_shader.py`):
@@ -77,11 +75,11 @@ the pinned stack, and its viewer expects a nerfstudio `Pipeline`. The browser GU
 already runs on nerfview, the viewer core the nerfstudio project extracted for
 gsplat (same viser frontend and camera conventions).
 
-# Browser GUI (`parttwin gui`)
+# Web splat viewer (`parttwin web`)
 
 ```bash
 conda activate parttwin_sim && cd ~/PArtTwin1D
-python -m parttwin1d.cli.gui --config configs/examples/hinged_box.yaml --host 127.0.0.1 --port 8080
+python -m parttwin1d.cli.web --config configs/examples/hinged_box.yaml --host 127.0.0.1 --port 8080
 # open http://127.0.0.1:8080   (Ctrl+C stops cleanly)
 ```
 
@@ -102,9 +100,7 @@ each with a thin leader line to its link — never drawn on the splats.
 |---|---|
 | Status | shared-q notice, clients, mode, snapshot revision, sim time, render resolution/latency, last orbit camera K and position, errors/warnings (render failures, CUDA OOM hint, empty alpha, command errors) |
 | Joints | one slider per active URDF joint (units, URDF limits in hint), numeric box, q readout with zero/non-zero and limits, *Reset to q0* |
-| Kinematic sweep playback | joint, Play / Pause / Step, Loop, Speed. Manual slider input pauses the sweep |
-| Robot (`<uid>`) (only with a `robot:` block) | one slider per commanded joint (arm in rad, gripper in m): kinematic teleport, dynamics PD target (`pd_joint_pos`, tracked under physics); *Initial pose*; *Show robot meshes*; q-vs-target readout. Robot `.glb` meshes are posed from PhysX link poses; depth is sent every frame so robot and splats occlude correctly while orbiting |
-| Physics (dynamics preview) | Mode, **Run physics** (switches to dynamics automatically), Joint, **Force/torque [N·m \| N]** + *Apply* (free joint), **PD target [rad \| m]** + *Apply* (clamped to URDF limits, reported), Step ×10, active-input readout. Dynamics starts as a free joint with no external force; in dynamics mode the joint sliders set PD targets |
+| Sweep playback | joint, Play / Pause / Step, Loop, Speed. Manual slider input pauses the sweep |
 | Camera | presets (free orbit + each calibrated camera), Go to preset pose, Center on object, *Calibrated view* (exact-K render of the selected real camera) |
 | Render | mode rgb / alpha / depth (metric colorbar, min/max) / link_id, SH degree, max resolution, background colour, occlude overlays |
 | Overlays (all off by default) | link frames, joint axes + hinge, labels above object (link, q) with leader lines, Gaussian AABBs, collision primitives, calibrated frusta, world axes, debug grid (debug only) |

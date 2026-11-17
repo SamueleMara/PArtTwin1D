@@ -45,8 +45,15 @@ def _env_class():
         SUPPORTED_REWARD_MODES = ("none",)
         SUPPORTED_OBS_MODES = ("none", "state", "state_dict")
 
-        def __init__(self, *, twin_config, keep_visuals: bool = False, collision_proxies: bool = False,
-                     viewer_options: dict | None = None, **kwargs):
+        def __init__(self, *, twin_config=None, config_path: str | None = None, keep_visuals: bool = False,
+                     collision_proxies: bool = False, viewer_options: dict | None = None, **kwargs):
+            # gym.make / ManiSkill registration needs JSON-serializable kwargs -> config_path
+            if twin_config is None:
+                if config_path is None:
+                    raise ValueError("ArticulatedTwinEnv needs twin_config or config_path")
+                from ..config import load_config
+
+                twin_config = load_config(config_path)
             # Must be set before BaseEnv.__init__ (which calls _load_scene).
             self._twin_config = twin_config
             self._keep_visuals = keep_visuals
@@ -141,7 +148,8 @@ def _env_class():
                 T = robot.T_world_base
                 self.agent.robot.set_pose(sapien.Pose(p=T[:3, 3].tolist(), q=quat_from_matrix(T[:3, :3]).tolist()))
                 rq = robot_initial_qpos(self.agent, robot.initial_qpos)
-                self.agent.reset(torch.as_tensor(rq, dtype=torch.float32, device=self.device)[None])
+                rq = torch.as_tensor(rq, dtype=torch.float32, device=self.device)[None].expand(self.num_envs, -1)
+                self.agent.reset(rq)
             q0 = initial_qpos(self.twin, self._twin_config.initial_q)
             self.twin.set_qpos(q0)
             self.twin.set_qvel(torch.zeros_like(q0))
@@ -265,3 +273,23 @@ def root_pose_error(env, cfg) -> float:
     T = world_from_maniskill_pose(env.twin.root.pose)
     return float(np.linalg.norm(T[:3, 3] - cfg.T_world_root[:3, 3])
                  + rotation_angle_between(T[:3, :3], cfg.T_world_root[:3, :3]))
+
+
+ENV_ID = "PArtTwin-v1"
+
+
+def register_env(max_episode_steps: int = 200) -> str:
+    """Register the twin env with ManiSkill/gymnasium (idempotent).
+
+        import gymnasium as gym, parttwin1d.envs  # registers on import
+        env = gym.make("PArtTwin-v1", config_path="configs/examples/hinged_box_panda.yaml",
+                       num_envs=16, sim_backend="physx_cuda", obs_mode="state", render_mode=None)
+
+    This is the same environment class the ManiSkill GUI runs (``parttwin gui``).
+    """
+    from mani_skill.utils.registration import REGISTERED_ENVS
+    from mani_skill.utils.registration import register_env as _register
+
+    if ENV_ID not in REGISTERED_ENVS:
+        _register(ENV_ID, max_episode_steps=max_episode_steps)(_env_class())
+    return ENV_ID

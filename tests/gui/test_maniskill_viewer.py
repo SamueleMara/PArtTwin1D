@@ -196,7 +196,7 @@ def test_single_viewer_window(app):
     from tests.gui._xinput import sapien_windows
 
     frame(app, 2)
-    wins = sapien_windows()
+    wins = sapien_windows(pid=os.getpid())  # ignore viewers of other processes (e.g. the user's own GUI)
     assert len(wins) == 1, wins
     from sapien.utils.viewer.control_window import ControlWindow
 
@@ -224,7 +224,7 @@ def test_real_mouse_orbit_zoom_pan_and_panel_slider(app):
 
     def inject():
         try:
-            _, x, y, w, h, _ = sapien_windows()[0]
+            _, x, y, w, h, _ = sapien_windows(pid=os.getpid())[0]
             vx, vy = x + w * 0.5, y + h * 0.6
             e0, p0 = eye(), app.orbit.center.copy()
             drag(1, vx, vy, vx + 250, vy - 60)  # LEFT drag = orbit

@@ -1,5 +1,6 @@
-"""REAL browser GUI tests: system Google Chrome (headless) via Playwright, live viser
-server, pinned nerfview, real gsplat CUDA renders and real ManiSkill PhysX.
+"""REAL browser tests of the web splat viewer (``parttwin web``): system Google Chrome
+(headless) via Playwright, live viser server, pinned nerfview, real gsplat CUDA renders,
+link poses from real ManiSkill/SAPIEN (kinematic).
 
 Opt-in:  PARTTWIN_RUN_GUI_TESTS=1 python -m pytest -v tests/gui
 Screenshots are written to outputs/test_artifacts/gui_*.png as evidence.
@@ -140,7 +141,8 @@ def test_live_gaussian_rgb_in_browser(app, page):
     p = screenshot(page, "initial", app)
     assert red_door_pixels(p) > 2000, "browser does not show the gsplat-rendered red door"
     assert page.locator("canvas").count() >= 1
-    assert "Shared articulation q" in page.content()
+    assert "Splat viewer" in page.content()
+    assert "Physics (dynamics preview)" not in page.content() and "Robot (" not in page.content()
 
 
 def test_orbit_pan_zoom_trigger_new_gsplat_renders(app, page):
@@ -258,7 +260,7 @@ def test_joint_slider_moves_hinge_without_drift(app, page):
 
 
 def test_play_pause_respects_q(app, page):
-    open_folder(page, "Kinematic sweep playback")
+    open_folder(page, "Sweep playback")
     r0 = app.coordinator.snapshot().revision
     page.get_by_role("button", name="Play").click()
     wait_until(lambda: app.coordinator.snapshot().revision > r0 + 10 and app.coordinator.snapshot().q[0] > 0.2,
@@ -307,51 +309,10 @@ def test_labels_are_callouts_above_the_object(app, page):
 
 
 def test_gui_errors_are_surfaced(app, page):
-    rid = app.coordinator.submit("mode", "bogus")  # invalid command reaches the sim owner
+    rid = app.coordinator.submit("bogus")  # invalid command reaches the sim owner
     app.coordinator.wait_for(lambda s: s.request_id >= rid)
-    wait_until(lambda: "unknown mode bogus" in page.content(), msg="error text in GUI")
+    wait_until(lambda: "unknown command" in page.content(), msg="error text in GUI")
     assert app.coordinator.alive
-
-
-def test_physics_user_session_regression(app, page):
-    """User report: 'Run physics' in kinematic mode and value 10 -> errors every tick.
-    Now: Run physics switches to dynamics; 10 N·m drives the free door to its limit;
-    a PD target of 10 rad is clamped to the URDF limit and reported, never an error."""
-    open_folder(page, "Physics (dynamics preview)")
-    n_err = len(app.coordinator.errors)
-    page.get_by_label("Run physics").click()
-    wait_until(lambda: app.coordinator.mode == "dynamics" and app.coordinator.dynamics.running, msg="auto dynamics")
-    box = page.get_by_label("Force/torque [N·m | N]").first
-    box.fill("10")
-    box.press("Enter")
-    page.get_by_role("button", name="Apply force/torque (free joint)").click()
-    wait_until(lambda: app.coordinator.snapshot().q[0] > 1.569, timeout=10, msg="door driven to the upper limit")
-    time.sleep(0.5)
-    assert app.coordinator.snapshot().q[0] <= 1.5701  # limit holds under constant torque
-    tgt = page.get_by_label(re.compile(r"PD target")).first
-    tgt.fill("10")
-    tgt.press("Enter")
-    page.get_by_role("button", name=re.compile("Apply PD target")).click()
-    wait_until(lambda: "clamped to 1.57" in page.content(), msg="clamp reported in GUI")
-    assert app.coordinator.dynamics.drive_target["door_hinge"] == pytest.approx(1.57, abs=1e-6)
-    assert len(app.coordinator.errors) == n_err, [e.message for e in list(app.coordinator.errors)[n_err:]]
-    page.get_by_label("Run physics").click()
-    wait_until(lambda: not app.coordinator.dynamics.running)
-    app.coordinator.set_mode("kinematic")
-    app.coordinator.reset()
-    wait_until(lambda: app.coordinator.mode == "kinematic" and abs(app.coordinator.snapshot().q[0]) < 1e-6)
-
-
-def test_dynamics_mode_from_gui(app, page):
-    page.locator("label", has_text=re.compile(r"^Mode$")).first.click()
-    page.get_by_role("option", name="dynamics").click()
-    wait_until(lambda: app.coordinator.mode == "dynamics", msg="dynamics mode")
-    page.get_by_role("button", name="Step physics ×10").click()
-    wait_until(lambda: app.coordinator.snapshot().sim_time > 0.15, msg="physics advanced")
-    s = app.coordinator.snapshot()
-    assert s.mode == "dynamics"
-    app.coordinator.set_mode("kinematic")
-    wait_until(lambda: app.coordinator.mode == "kinematic")
 
 
 def test_export_writes_K_c2w_q_links(app, page):
@@ -427,7 +388,7 @@ def test_two_clients_shared_q_independent_cameras(app, browser, page):
 def test_cli_ctrl_c_clean_shutdown(tmp_path, browser):
     port = free_port()
     env = dict(os.environ)
-    proc = subprocess.Popen([sys.executable, "-u", "-m", "parttwin1d.cli.gui", "--config", str(HINGED),
+    proc = subprocess.Popen([sys.executable, "-u", "-m", "parttwin1d.cli.web", "--config", str(HINGED),
                              "--port", str(port), "--out", str(tmp_path)], cwd=ROOT, env=env,
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     lines = []

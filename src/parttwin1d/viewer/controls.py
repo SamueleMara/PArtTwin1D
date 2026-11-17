@@ -45,9 +45,7 @@ class GuiControls:
         gui.set_panel_label(f"PArtTwin1D — {app.cfg.object_name}")
         self._build_status()
         self._build_joints()
-        self._build_robot()
         self._build_playback()
-        self._build_dynamics()
         self._build_camera()
         self._build_render()
         self._build_overlays()
@@ -68,10 +66,9 @@ class GuiControls:
         ev = cb.latest()
         res = f"{ev.width}×{ev.height}" if ev else "–"
         lines = [
-            f"**Shared articulation q** (all browsers); **per-browser camera**. "
-            f"Clients: {len(self.server.get_clients())}",
-            f"Mode: `{self.coord.mode}` · revision {snap.revision if snap else '–'} · "
-            f"sim t = {snap.sim_time if snap else 0:.3f} s",
+            f"**Splat viewer** (kinematic). Physics & robot: `parttwin gui`. "
+            f"Shared joint values, per-browser camera · clients: {len(self.server.get_clients())}",
+            f"revision {snap.revision if snap else '–'}",
             f"Render: gsplat 1.5.3 CUDA · {app.renderer.gaussian_count} Gaussians · {res} · "
             f"last frame {ev.ms if ev else float('nan'):.1f} ms (≈{1000 / ev.ms if ev and ev.ms > 0 else 0:.0f} fps "
             f"capacity) · {cb.fps():.1f} renders/s (on demand)",
@@ -132,66 +129,12 @@ class GuiControls:
             if not recent and abs(s.value - q) > 5e-4:
                 s.value = round(q, 4)
 
-    # ------------------------------------------------------------- robot
-    def _build_robot(self):
-        self.robot_sliders = {}
-        self.robot_md = None
-        joints = [j for j in self.coord.robot_joints() if j.commanded]
-        if not joints:
-            return
-        gui = self.server.gui
-        uid = self.coord.driver.robot.uid
-        snap = self.coord.snapshot()
-        with gui.add_folder(f"Robot ({uid})", expand_by_default=True):
-            gui.add_markdown("ManiSkill agent in the same PhysX scene. **Kinematic**: sliders teleport the robot. "
-                             "**Dynamics**: sliders set `pd_joint_pos` targets that the robot tracks under "
-                             "physics (it can push the object).")
-            for j in joints:
-                q = float(snap.robot_q[j.index])
-                label = f"{j.name.replace('panda_', '')} [{j.unit}]" + (" gripper" if j.unit == "m" else "")
-                step = 1e-3 if j.unit == "rad" else 1e-4
-                s = gui.add_slider(label, min=j.lower, max=j.upper, step=step, initial_value=q,
-                                   hint=f"{j.name}: limits [{j.lower:.4f}, {j.upper:.4f}] {j.unit}")
-                s.on_update(self._make_robot_cb(j.name))
-                self.robot_sliders[j.name] = s
-            b = gui.add_button("Initial pose (keyframe)")
-            b.on_click(lambda e: self._safe(self.coord.robot_rest))
-            if self.app.robot_view is not None:
-                vis = gui.add_checkbox("Show robot meshes", True)
-                vis.on_update(lambda e: self.app.robot_view.set_visible(vis.value))
-            self.robot_md = gui.add_markdown("")
-
-    def _make_robot_cb(self, name):
-        def cb(event):
-            if event.client is None:
-                return
-            self._last_user_input["robot:" + name] = time.time()
-            self._safe(self.coord.submit_robot_joint, name, float(event.target.value))
-        return cb
-
-    def sync_robot(self, snap):
-        if not self.robot_sliders or snap.robot_q is None:
-            return
-        shown = snap.robot_target if self.coord.mode == "dynamics" else snap.robot_q
-        idx = {n: i for i, n in enumerate(snap.robot_joint_names)}
-        for name, s in self.robot_sliders.items():
-            v = float(shown[idx[name]])
-            recent = time.time() - self._last_user_input.get("robot:" + name, 0) < 0.5
-            if not recent and abs(s.value - v) > 5e-4:
-                s.value = round(v, 4)
-        err = float(np.abs(snap.robot_q - snap.robot_target).max())
-        txt = (f"q vs target: max |Δ| = {err:.4f} · " +
-               ", ".join(f"{n.replace('panda_', '')}={snap.robot_q[i]:+.3f}" for n, i in idx.items()
-                         if n in self.robot_sliders))
-        if self.robot_md.content != txt:
-            self.robot_md.content = txt
-
     # ------------------------------------------------------------- playback
     def _build_playback(self):
         gui = self.server.gui
         names = [j.name for j in self.coord.joints() if j.bounded]
-        with gui.add_folder("Kinematic sweep playback", expand_by_default=False):
-            gui.add_markdown("Kinematic preview: q is **set**, not simulated. Manual slider input pauses the sweep.")
+        with gui.add_folder("Sweep playback", expand_by_default=False):
+            gui.add_markdown("Animates a joint between its limits (q is set, not simulated). Manual input pauses it.")
             self.pb_joint = gui.add_dropdown("Sweep joint", tuple(names) or ("–",), initial_value=names[0] if names else "–")
             row = gui.add_button_group("Playback", ("Play", "Pause", "Step"))
             self.pb_loop = gui.add_checkbox("Loop", True)
@@ -208,61 +151,6 @@ class GuiControls:
                     self._safe(self.coord.step_playback, 1)
             self.pb_loop.on_update(lambda e: e.client and self._safe(self.coord.set_loop, self.pb_loop.value))
             self.pb_speed.on_update(lambda e: e.client and self._safe(self.coord.set_speed, self.pb_speed.value))
-
-    # ------------------------------------------------------------- dynamics
-    def _build_dynamics(self):
-        gui = self.server.gui
-        cfg = self.app.cfg.sim
-        joints = self.coord.joints()
-        names = [j.name for j in joints]
-        with gui.add_folder("Physics (dynamics preview)", expand_by_default=False):
-            gui.add_markdown(
-                f"PhysX at {cfg.sim_freq} Hz (control {cfg.control_freq} Hz). **Free joint**: only URDF damping "
-                f"(+ gravity, contacts, joint limits); a generalized force/torque may be applied. **PD target**: "
-                f"joint drive k={cfg.drive_stiffness:g}, d=URDF+{cfg.drive_damping:g}, |f|≤{cfg.drive_force_limit:g}; "
-                f"targets are clamped to the URDF limits. In dynamics mode the joint sliders set PD targets. "
-                f"URDF Coulomb friction is not modelled by PhysX.")
-            self.dyn_mode = gui.add_dropdown("Mode", ("kinematic", "dynamics"), initial_value="kinematic")
-            self.dyn_run = gui.add_checkbox("Run physics", False, hint="switches to dynamics mode if needed")
-            self.dyn_joint = gui.add_dropdown("Joint", tuple(names) or ("–",), initial_value=names[0] if names else "–")
-            self.dyn_force = gui.add_number("Force/torque [N·m | N]", initial_value=0.0, step=0.1,
-                                            hint="generalized joint force on a FREE joint (N·m revolute, N prismatic)")
-            apply_f = gui.add_button("Apply force/torque (free joint)")
-            j0 = joints[0] if joints else None
-            self.dyn_target = gui.add_number("PD target [rad | m]", initial_value=0.0, step=0.01,
-                                             hint=(f"clamped to URDF limits, e.g. {j0.name}: [{j0.lower:g}, {j0.upper:g}] {j0.unit}"
-                                                   if j0 else None))
-            apply_t = gui.add_button("Apply PD target")
-            step_b = gui.add_button("Step physics ×10")
-            self.dyn_md = gui.add_markdown("")
-
-            self.dyn_mode.on_update(lambda e: e.client and self._safe(self.coord.set_mode, self.dyn_mode.value))
-            self.dyn_run.on_update(lambda e: e.client and self._safe(self.coord.set_physics_running, self.dyn_run.value))
-            apply_f.on_click(lambda e: self._safe(self.coord.set_dynamics_input, "force", self.dyn_joint.value,
-                                                  float(self.dyn_force.value)))
-            apply_t.on_click(lambda e: self._safe(self.coord.set_dynamics_input, "drive", self.dyn_joint.value,
-                                                  float(self.dyn_target.value)))
-            step_b.on_click(lambda e: self._safe(self.coord.physics_step, 10))
-
-    def sync_dynamics(self, snap):
-        if self.dyn_mode.value != self.coord.mode:
-            self.dyn_mode.value = self.coord.mode
-        if self.dyn_run.value != self.coord.dynamics.running:
-            self.dyn_run.value = self.coord.dynamics.running
-        dy = self.coord.dynamics
-        if self.coord.mode != "dynamics":
-            txt = "Kinematic preview: q is set directly, no time passes."
-        elif dy.input_kind == "drive" and dy.drive_target:
-            txt = "Active input: **PD target** " + ", ".join(f"`{k}` → {v:+.4f}" for k, v in dy.drive_target.items())
-        else:
-            forces = {k: v for k, v in dy.joint_force.items() if v}
-            txt = "Active input: **free joint**" + (
-                ", generalized force " + ", ".join(f"`{k}` = {v:+g}" for k, v in forces.items()) if forces else ", no external force")
-        txt += f"  \nsim t = {snap.sim_time:.2f} s · " + ("running" if dy.running else "paused")
-        if dy.last_input_note and self.coord.mode == "dynamics":
-            txt += f"  \n_{dy.last_input_note}_"
-        if self.dyn_md.content != txt:
-            self.dyn_md.content = txt
 
     # ------------------------------------------------------------- cameras
     def _build_camera(self):

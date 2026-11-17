@@ -4,7 +4,7 @@ CONFIG ?= configs/examples/hinged_box.yaml
 PORT ?= 8080
 ACT := @[ "$$CONDA_DEFAULT_ENV" = parttwin_sim ] && [ -n "$$PARTTWIN_ENV_HOOK" ] || { echo "conda activate parttwin_sim first (hooks: bash scripts/install_conda_hooks.sh)"; exit 1; };
 
-.PHONY: setup doctor test test-gpu gui maniskill-gui render inspect lint evidence clean-outputs
+.PHONY: setup doctor test test-gpu gui web render inspect lint evidence clean-outputs
 
 setup:            ## conda hooks + submodules + editable --no-deps installs + gsplat JIT check
 	bash scripts/bootstrap_submodules.sh
@@ -18,11 +18,11 @@ test:             ## unit tests + collection of all tests (GPU/GUI skipped unles
 test-gpu:         ## REAL PhysX + gsplat CUDA + browser GUI tests
 	bash scripts/test_gpu.sh
 
-gui:              ## live interactive GUI on http://127.0.0.1:$(PORT)
-	bash scripts/run_gui.sh $(CONFIG) --port $(PORT)
+gui:              ## DEFAULT: ManiSkill viewer (simulation, physics, robot)
+	bash scripts/run_gui.sh $(CONFIG)
 
-maniskill-gui:    ## Gaussians composited into ManiSkill's SAPIEN viewer (desktop window)
-	bash scripts/run_maniskill_gui.sh $(CONFIG)
+web:              ## browser splat viewer on http://127.0.0.1:$(PORT)
+	bash scripts/run_web.sh $(CONFIG) --port $(PORT)
 
 render:           ## offline kinematic sweep to outputs/hinged_box
 	$(ACT) python -m parttwin1d.cli.render --config $(CONFIG) --joint door_hinge \

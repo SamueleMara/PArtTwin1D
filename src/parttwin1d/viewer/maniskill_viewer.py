@@ -282,10 +282,17 @@ class ManiSkillGaussianViewer:
             traceback.print_exc()
         self.errors = ([msg] + self.errors)[:4]
 
-    def object_center_radius(self):
+    def object_center_radius(self, include_robot: bool = False):
         m = self.renderer.world_means()
-        lo, hi = m.min(0).values, m.max(0).values
-        return ((lo + hi) / 2).cpu().numpy().astype(np.float64), float(((hi - lo) / 2).norm().item()) or 0.5
+        lo = m.min(0).values.cpu().numpy().astype(np.float64)
+        hi = m.max(0).values.cpu().numpy().astype(np.float64)
+        rob = getattr(self, "driver", None) and self.driver.robot
+        if include_robot and rob:
+            from ..geometry.se3 import world_from_maniskill_pose
+
+            pts = np.array([world_from_maniskill_pose(lk.pose)[:3, 3] for lk in rob.robot.get_links()])
+            lo, hi = np.minimum(lo, pts.min(0)), np.maximum(hi, pts.max(0))
+        return (lo + hi) / 2, float(np.linalg.norm(hi - lo) / 2) or 0.5
 
     # ------------------------------------------------------------- camera control
     # SAPIEN's ControlWindow rotates on RIGHT-drag, picks entities on left-click,
@@ -352,7 +359,7 @@ class ManiSkillGaussianViewer:
         self._apply_camera()
 
     def _frame_object(self):
-        c, r = self.object_center_radius()
+        c, r = self.object_center_radius(include_robot=True)  # frame object + robot
         self._obj_r = r
         d = np.array([1.0, -1.4, 0.9]) / np.linalg.norm([1.0, -1.4, 0.9])
         self.window.set_camera_parameters(0.01, 100.0, 0.9)

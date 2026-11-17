@@ -362,3 +362,16 @@ Tests: 76 unit, 36 integration, 14 browser GUI pass.
   display); run `python -m parttwin1d.cli.maniskill_gui --config configs/examples/hinged_box_panda.yaml`.
 * Limits: gsplat images/exports show the object only; robot-in-image compositing for visual
   PPO observations is not implemented.
+
+### Addendum 7 — roles: ManiSkill GUI default, web viewer for splats
+
+* `parttwin gui` = ManiSkill viewer (was `maniskill-gui`, kept as alias): simulation, physics,
+  robot, interaction. Initial view now frames object + robot.
+* `parttwin web` = viser splat viewer (was `gui`): kinematic joints, sweep, render modes,
+  calibrated exact-K view, overlays, export. Physics/robot panels, robot meshes and the dynamics
+  half of the coordinator were removed (coordinator 487 → 311 lines); a `robot:` block is ignored.
+* Training entry point: `PArtTwin-v1` registered with ManiSkill/gymnasium (`import parttwin1d.envs`),
+  same env class as the GUI, `config_path` kwarg (JSON-serializable). Tested: 1 env physx_cpu,
+  4 vectorized envs physx_cuda (obs [N,20] on cuda, actions [N,8]). No reward/PPO yet.
+* Tests: 75 unit, 46 integration, 12 web viewer, 12 ManiSkill window (8 + 4 robot; real-mouse test
+  opt-in, not run). The single-window regression now counts only windows of its own process.
