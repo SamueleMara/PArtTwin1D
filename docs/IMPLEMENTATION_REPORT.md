@@ -375,3 +375,50 @@ Tests: 76 unit, 36 integration, 14 browser GUI pass.
   4 vectorized envs physx_cuda (obs [N,20] on cuda, actions [N,8]). No reward/PPO yet.
 * Tests: 75 unit, 46 integration, 12 web viewer, 12 ManiSkill window (8 + 4 robot; real-mouse test
   opt-in, not run). The single-window regression now counts only windows of its own process.
+
+### Addendum 8 — the real Doosan M0609 and the real camera rig
+
+* Robot: `third_party/doosan-robot2` (DoosanRobotics, Apache-2.0, `243af5d`, branch `jazzy`)
+  submodule; `parttwin1d.robots.doosan` registers ManiSkill agents `doosan_m0609`,
+  `doosan_m0609_pointed_tip`, `doosan_m0609_bare_force_sensor` from a derived URDF (meshes
+  resolved; `<dynamics friction="0"/>` gets explicit `damping="0"` because SAPIEN 3.0.3's loader
+  crashed on the missing attribute; `ee` = link_6 origin, `tcp` = calibrated `T_ee_tcp` from the
+  tool registry). Controllers `pd_joint_pos` (GUI), `pd_joint_delta_pos`, `pd_ee_pose`,
+  `pd_ee_delta_pose`. ManiSkill's absolute `pd_ee_pose` takes intrinsic-XYZ Euler, not a rotation vector.
+* Cameras: config cameras are ManiSkill sensor cameras (`_default_sensor_configs`, exact K via
+  `intrinsic=`; OpenCV c2w converted once in `sim.env.sapien_pose_from_c2w`, shared with the
+  viewer). Test: SAPIEN's intrinsic matrix = config K (< 1e-3 px, fx != fy, off-centre principal
+  point) and its OpenCV extrinsic = inv(T_world_camera) (< 1e-5).
+* `parttwin import-real` writes the config from `metadata/cameras.json` (+ `robot_tool.json`,
+  `measurements.npz`) with provenance (paths, sha256, `OPERATOR_APPLIED_ROBOT_REGISTRATION_UNVERIFIED`)
+  in the header. World = robot `base_link`. Robot q0 = IK of the first recorded EE pose.
+* IK: SAPIEN/pinocchio damped least squares, warm-started per frame, checked by FK: 289/289
+  frames of red fridge ep. 0 within 0.001 mm / 0.00005 deg, max joint step 0.012 rad.
+* `parttwin real-check` (evidence, not calibration), red fridge ep. 0, frames 0/48/96/144/192/240/288
+  x 3 cameras, robot pixels vs measured depth (object mask and invalid depth excluded):
+
+  | variant | compared px | median abs residual | within 2 cm | within 5 cm |
+  |---|---:|---:|---:|---:|
+  | configured (flipped wrist) | 72 731 | 2.0 cm | 54 % | 87 % |
+  | control: base +3 cm in y | 85 993 | 8.1 cm | 19 % | 67 % |
+  | other wrist branch | 56 566 | 9.2 cm | 35 % | 56 % |
+
+  Findings: (1) the first seed I used put the wrist on the wrong IK branch; the flange pose
+  matched but the wrist housing did not (cam_001 frame 144: -12.6 cm). Both branches reach the
+  same flange pose, so the recorded data cannot pick one; the measured depth can, and the
+  flipped branch is now the default (`READY_QPOS`), with the branch scored on every run.
+  (2) An EE offset along the tool axis was scanned (0-12 cm): the visual tip/flange alignment
+  supports the registry's assumption ee = link_6 origin (d = 0); the depth metric alone was
+  inconclusive for d because the compared pixel set changes with d. (3) Remaining residual is a
+  few px of offset, consistent with the unverified registration, plus real geometry the model
+  lacks (force sensor, adapter, cable).
+* Stand-in object: the hinged-box fixture placed on the fridge (object-mask depth back-projected
+  from the 3 cameras: x [-0.85, -0.51], y [0.03, 0.61], z [-0.03, 0.44] m).
+* Dynamics: Doosan holds q0 for 2 s with 0 drift (ManiSkill passive-force balancing), tracks a
+  joint step to 7e-5 rad in 3 s.
+* Tests: unit 79 (+4); integration 51 incl. `test_real_rig.py` (sensor-camera K/pose, Doosan
+  frames/q0/TCP offset, FK->IK round trip; with the dataset mounted: importer reproduces the
+  committed config, real-check thresholds); ManiSkill window 14 (+2 Doosan: robot rendered,
+  snap to each real camera). Not modelled: Inspire RH56 hand, force-sensor geometry; real
+  objects have no URDF/per-link splats here yet.
+

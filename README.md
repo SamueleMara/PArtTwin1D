@@ -98,5 +98,31 @@ per-joint sliders: kinematic mode teleports, dynamics mode sets PD targets the r
 tracks under physics — it can push the object (tested: door opened 0 → 0.93 rad by
 contact). The web viewer ignores the `robot:` block (splats only).
 
+### Real rig: Doosan M0609 + the dataset's cameras
+
+`parttwin import-real` writes a config with the real acquisition setup of a dataset episode
+(world = robot `base_link`): the **Doosan M0609** (official description, submodule
+`third_party/doosan-robot2`) with the episode's calibrated tool (`pointed_tip`: TCP 0.1876174 m
+along EE +Z), and the **real cameras** (`metadata/cameras.json`: exact rectified K, OpenCV c2w,
+calibration status copied into the header). They are ManiSkill **sensor cameras**, so
+`obs_mode="rgb+depth+segmentation"` renders from the real viewpoints, and the GUI's camera
+panel snaps to them. The robot starts at the IK of the first recorded EE pose.
+
+```bash
+EP="/media/samuelemara/Extreme SSD/Samuele/Backup_09_10_26/Sapien/output/real/final_red_fridge_episode_000000"
+parttwin import-real --episode "$EP" --out configs/real/final_rig_doosan.yaml   # (committed)
+parttwin gui --config configs/real/final_rig_doosan.yaml
+parttwin real-check --config configs/real/final_rig_doosan.yaml --episode "$EP" --out outputs/real_check
+```
+
+`real-check` replays the recorded EE poses (IK, FK-checked), renders the sim robot from the
+real cameras and compares it with the **measured depth** on the robot pixels, plus two controls
+(base shifted 3 cm, other wrist branch). Red fridge episode 0, 7 frames x 3 cameras: median
+|d_real - d_sim| 2.0 cm, 87 % of pixels within 5 cm (control shift: 8.1 cm / 67 %; other
+wrist: 9.2 cm / 56 %). The registration is `OPERATOR_APPLIED_ROBOT_REGISTRATION_UNVERIFIED`;
+this check is evidence, not a calibration. Not modelled: the Inspire RH56 hand (unused in the
+`final_*` recordings), the real force-sensor/adapter geometry (the tool is a thin cylinder of
+the calibrated length). The object is a stand-in (hinged-box fixture placed on the fridge).
+
 Scope today: one articulated object + optional ManiSkill robot; no background Gaussians, no PPO.
 Gsplat images/exports contain the object only (robot state is in the metadata).

@@ -7,3 +7,8 @@
 [submodule "third_party/nerfview"]
 	path = third_party/nerfview
 	url = https://github.com/nerfstudio-project/nerfview.git
+[submodule "third_party/doosan-robot2"]
+	path = third_party/doosan-robot2
+	url = https://github.com/DoosanRobotics/doosan-robot2.git
+	branch = jazzy
+	shallow = true

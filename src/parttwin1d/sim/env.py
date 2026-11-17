@@ -43,10 +43,13 @@ def _env_class():
         # None: any ManiSkill-registered agent (cfg.robot.uid) or "none" (robot-free)
         SUPPORTED_ROBOTS = None
         SUPPORTED_REWARD_MODES = ("none",)
-        SUPPORTED_OBS_MODES = ("none", "state", "state_dict")
+        # Sensor observations (rgb+depth+segmentation, ...) come from the configured
+        # calibrated cameras (`_default_sensor_configs`) and need a render backend.
+        SUPPORTED_OBS_MODES = ("none", "state", "state_dict", "sensor_data", "any_textures")
 
         def __init__(self, *, twin_config=None, config_path: str | None = None, keep_visuals: bool = False,
-                     collision_proxies: bool = False, viewer_options: dict | None = None, **kwargs):
+                     collision_proxies: bool = False, viewer_options: dict | None = None,
+                     sensor_cameras: bool = True, **kwargs):
             # gym.make / ManiSkill registration needs JSON-serializable kwargs -> config_path
             if twin_config is None:
                 if config_path is None:
@@ -59,10 +62,15 @@ def _env_class():
             self._keep_visuals = keep_visuals
             self._collision_proxies = collision_proxies
             self._viewer_options = viewer_options or {}
+            self._sensor_cameras = sensor_cameras
             self.twin = None
             robot = twin_config.robot
             if robot is not None:
                 kwargs.setdefault("control_mode", robot.control_mode)
+                if robot.uid.startswith("doosan"):
+                    from ..robots import register_all
+
+                    register_all()
             super().__init__(robot_uids=robot.uid if robot is not None else "none", **kwargs)
 
         @property
@@ -72,7 +80,16 @@ def _env_class():
 
         @property
         def _default_sensor_configs(self):
-            return []
+            # The config's calibrated cameras (e.g. the real rig) as ManiSkill sensor
+            # cameras: exact K (fx, fy, cx, cy) and pose. Rendered only when a render
+            # backend is enabled (obs_mode with rgb/depth/segmentation); unused otherwise.
+            if not self._sensor_cameras:
+                return []
+            from mani_skill.sensors.camera import CameraConfig
+
+            return [CameraConfig(uid=c.name, pose=sapien_pose_from_c2w(c.T_world_camera), width=c.width,
+                                 height=c.height, intrinsic=c.K, near=0.01, far=20.0, shader_pack="default")
+                    for c in self._twin_config.cameras]
 
         @property
         def _default_human_render_camera_configs(self):
@@ -206,6 +223,15 @@ def add_collision_proxy_visuals(articulation_builder) -> int:
                 continue
             n += 1
     return n
+
+
+def sapien_pose_from_c2w(T_cv):
+    """SAPIEN/ManiSkill camera pose (x forward, y left, z up) from an OpenCV c2w."""
+    import sapien
+
+    R = np.asarray(T_cv, np.float64)[:3, :3]
+    R_s = np.stack([R[:, 2], -R[:, 0], -R[:, 1]], axis=1)
+    return sapien.Pose(p=np.asarray(T_cv)[:3, 3].tolist(), q=quat_from_matrix(R_s).tolist())
 
 
 def robot_initial_qpos(agent, spec) -> np.ndarray:

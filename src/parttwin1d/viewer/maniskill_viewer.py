@@ -109,15 +109,7 @@ class OrbitController:
         self.dist = float(np.clip(self.dist * 0.85 ** notches, min_dist, max_dist))
 
 
-def sapien_pose_from_c2w(T_cv):
-    """SAPIEN camera entity pose (x forward, y left, z up) from an OpenCV c2w."""
-    import sapien
-
-    from ..geometry.se3 import quat_from_matrix
-
-    R = T_cv[:3, :3]
-    R_s = np.stack([R[:, 2], -R[:, 0], -R[:, 1]], axis=1)
-    return sapien.Pose(p=T_cv[:3, 3].tolist(), q=quat_from_matrix(R_s).tolist())
+from ..sim.env import sapien_pose_from_c2w  # noqa: E402  (single implementation)
 
 
 def _make_plugin_class():

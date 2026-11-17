@@ -7,6 +7,11 @@ SUBMODULES = {
     "nerfview": ("nerfview", "0.1.2", "4538024fe0d15fd1a0e4d760f3695fc44ca72787"),
 }
 
+# description-only submodules (no Python import): dir -> (pinned commit SHA, required file)
+DATA_SUBMODULES = {
+    "doosan-robot2": ("243af5d1a071f030818bbcd6e9e5ee23d9edacae", "dsr_description2/urdf/m0609.white.urdf"),
+}
+
 # binary / pip runtime dependencies (not submodules)
 RUNTIME = {
     "torch": "2.11.0+cu128",

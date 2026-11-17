@@ -96,6 +96,11 @@ def inspect_config(path) -> "object":
         try:
             from mani_skill.agents.registration import REGISTERED_AGENTS
 
+            if rb.uid.startswith("doosan"):
+                from ..robots import register_all
+
+                register_all()
+
             if rb.uid not in REGISTERED_AGENTS:
                 rep.error(f"{f}.uid", f"{rb.uid!r} is not a registered ManiSkill agent")
             else:

@@ -67,6 +67,11 @@ Limitations: `physx_cpu` only; SAPIEN's `RenderWindow.set_intrinsic_parameters`
 produced an inconsistent projection in SAPIEN 3.0.3, so calibrated presets use
 pose + vertical FOV (centred principal point) — exact K stays in exports/web GUI.
 
+Real rig (`configs/real/final_rig_doosan.yaml`, from `parttwin import-real`): the panel's
+robot section drives the Doosan `joint_1..6` (kinematic teleport / PD targets under physics,
+held against gravity), and the calibrated-camera control steps through the real `cam_000..002`
+(pose + vertical FOV in the window; the env's ManiSkill sensor cameras use the exact K).
+
 ## Classical nerfstudio viewer
 
 Not integrated: `pip install nerfstudio` (1.1.5) would downgrade **gsplat

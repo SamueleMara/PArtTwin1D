@@ -24,7 +24,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from .._pins import CUDA_TOOLKIT, RUNTIME, SUBMODULES
+from .._pins import CUDA_TOOLKIT, DATA_SUBMODULES, RUNTIME, SUBMODULES
 
 REPO = Path(__file__).resolve().parents[3]
 
@@ -70,6 +70,17 @@ def collect(check_gsplat: bool = False) -> dict:
     tree = {line.split()[-1]: line.split()[2] for line in _git("ls-tree", "HEAD", "third_party/").splitlines() if line}
     rep["submodules"] = {}
     sources = []
+    rep["data_submodules"] = {}
+    for sub, (sha, req) in DATA_SUBMODULES.items():
+        path = REPO / "third_party" / sub
+        head = _git("rev-parse", "HEAD", cwd=path) if (path / ".git").exists() else None
+        rep["data_submodules"][sub] = {"path": str(path), "head": head, "pinned": sha,
+                                       "recorded_in_superproject": tree.get(f"third_party/{sub}"),
+                                       "required_file_present": (path / req).is_file()}
+        if head != sha:
+            P.append(f"third_party/{sub} HEAD {head} != pinned {sha} (git submodule update --init third_party/{sub})")
+        if not (path / req).is_file():
+            P.append(f"third_party/{sub}/{req} missing")
     for sub, (mod, ver, sha) in SUBMODULES.items():
         path = REPO / "third_party" / sub
         head = _git("rev-parse", "HEAD", cwd=path) if path.exists() else None
@@ -174,6 +185,9 @@ def main(argv=None) -> int:
     for sub, s in rep["submodules"].items():
         print(f"  third_party/{sub:9s} HEAD {s['head']}  pin {'OK' if s['head'] == s['pinned'] else 'MISMATCH'}"
               f"  {s['module']}=={s['dist_version']}  <- {s['module_file']}")
+    for sub, s in rep["data_submodules"].items():
+        print(f"  third_party/{sub} HEAD {s['head']}  pin {'OK' if s['head'] == s['pinned'] else 'MISMATCH'}"
+              f"  (robot description, no Python import; URDF present: {s['required_file_present']})")
     for dist, r in rep["runtime"].items():
         print(f"  {dist:8s} {r['version']:<14} (verified {r['expected']})  {r['file']}")
     print(f"conda hook  {rep['conda_hook']}")
