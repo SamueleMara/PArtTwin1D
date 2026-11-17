@@ -54,6 +54,11 @@ class StateSnapshot:
     joints: tuple[JointStatus, ...] = ()
     note: str = ""
     request_id: int = -1          # last UI/command request applied before capture
+    robot_uid: str = ""
+    robot_joint_names: tuple[str, ...] = ()
+    robot_q: np.ndarray | None = None          # [Dr] read-only (active-joint order)
+    robot_target: np.ndarray | None = None     # [Dr] commanded joint targets
+    T_world_robot_link: dict = field(default_factory=dict)  # robot link -> read-only 4x4
 
     def q_dict(self) -> dict:
         return {n: float(v) for n, v in zip(self.joint_names, self.q)}
@@ -66,12 +71,17 @@ class StateSnapshot:
             "qlimits": {n: [float(a), float(b)] for n, (a, b) in zip(self.joint_names, self.qlimits)},
             "T_world_link": {k: v.tolist() for k, v in self.T_world_link.items()},
             "note": self.note, "request_id": self.request_id,
+            "robot": None if self.robot_q is None else {
+                "uid": self.robot_uid,
+                "q": {n: float(v) for n, v in zip(self.robot_joint_names, self.robot_q)},
+                "target": {n: float(v) for n, v in zip(self.robot_joint_names, self.robot_target)},
+                "T_world_link": {k: v.tolist() for k, v in self.T_world_robot_link.items()}},
         }
 
 
 def capture_snapshot(env, links, *, revision: int, sim_time: float, mode: str,
                      joint_meta: dict | None = None, env_index: int = 0, note: str = "",
-                     request_id: int = -1) -> StateSnapshot:
+                     request_id: int = -1, robot=None) -> StateSnapshot:
     """Read q, dq and T_world_link for every bound link from the live articulation."""
     art = env.twin
     names = tuple(j.name for j in art.get_active_joints())
@@ -92,8 +102,15 @@ def capture_snapshot(env, links, *, revision: int, sim_time: float, mode: str,
         tol = 1e-4
         joints.append(JointStatus(n, jtype, unit, lo, hi, float(q[i]), float(dq[i]),
                                   bounded and q[i] <= lo + tol, bounded and q[i] >= hi - tol, bounded))
+    rkw = {}
+    if robot is not None:
+        rkw = dict(robot_uid=robot.uid, robot_joint_names=tuple(j.name for j in robot.joints),
+                   robot_q=_ro(robot.robot.get_qpos()[env_index].detach().cpu().numpy()),
+                   robot_target=_ro(robot.target),
+                   T_world_robot_link={lk.name: _ro(world_from_maniskill_pose(lk.pose, env_index))
+                                       for lk in robot.robot.get_links()})
     return StateSnapshot(revision, float(sim_time), time.time(), env_index, mode, names,
-                         _ro(q), _ro(dq), _ro(lim), T, tuple(joints), note, request_id)
+                         _ro(q), _ro(dq), _ro(lim), T, tuple(joints), note, request_id, **rkw)
 
 
 def link_poses_tensor(env, links):

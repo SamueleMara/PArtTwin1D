@@ -74,6 +74,10 @@ class ArticulationDriver:
         self.passive_damping = [float(j.damping.reshape(-1)[0]) for j in self._active]
         self.drive_mode = "free"
         self.last_clamp_note = ""
+        # optional ManiSkill robot agent in the same PhysX scene
+        from .robot import RobotDriver
+
+        self.robot = RobotDriver(env) if env.agent is not None else None
         self.sim_time = 0.0
         self.revision = 0
         self.q0 = self.get_q()
@@ -102,7 +106,8 @@ class ArticulationDriver:
     def snapshot(self, mode: str, note: str = "", request_id: int = -1) -> StateSnapshot:
         self.revision += 1
         return capture_snapshot(self.env, self.bound_links, revision=self.revision, sim_time=self.sim_time,
-                                mode=mode, joint_meta=self.joint_meta(), note=note, request_id=request_id)
+                                mode=mode, joint_meta=self.joint_meta(), note=note, request_id=request_id,
+                                robot=self.robot)
 
     # --------------------------------------------------------------- kinematics
     def _check_q(self, q: np.ndarray) -> np.ndarray:
@@ -143,6 +148,8 @@ class ArticulationDriver:
     def reset_to_q0(self) -> None:
         self.set_drive_mode("free")
         self.set_q_kinematic(self.q0)
+        if self.robot is not None:
+            self.robot.set_q_kinematic(self.robot.keyframe_or_q0())
         self.sim_time = 0.0
 
     def clamp_to_limits(self, q):
@@ -205,9 +212,13 @@ class ArticulationDriver:
             if not np.isfinite(f).all():
                 raise ValueError(f"non-finite joint force {f}")
         qf = torch.as_tensor(f[None], dtype=torch.float32, device=dev)
+        # robot (if any): ManiSkill controller tracks the robot's joint targets
+        action = None
+        if self.robot is not None:
+            action = torch.as_tensor(self.robot.action()[None], dtype=torch.float32, device=dev)
         for _ in range(int(n_control_steps)):
             self.art.set_qf(qf)
             if self.gpu:
                 self.env.scene.px.gpu_apply_articulation_qf()
-            self.env.step(None)
+            self.env.step(action)
             self.sim_time += self.env.control_timestep

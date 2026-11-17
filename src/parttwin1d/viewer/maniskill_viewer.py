@@ -415,6 +415,8 @@ class ManiSkillGaussianViewer:
         self.force_value = 0.0
         if getattr(self, "driver", None) is not None:
             self.driver.set_drive_mode("free")
+            if self.driver.robot is not None:  # robot holds its current pose under PD
+                self.driver.robot.set_target(self.driver.robot.get_q())
         self.status_lines = ["dynamics: free joint, no external force" if v else "kinematic preview"]
 
     # ---------------------------------------------------------------- actions
@@ -428,6 +430,25 @@ class ManiSkillGaussianViewer:
                 self.driver.set_joint_kinematic(name, float(value))
         except Exception as exc:
             self.report_error("joint", exc)
+
+    def set_robot_joint(self, name, value):
+        try:
+            r = self.driver.robot
+            if self.mode_index == 1:
+                r.set_joint_target(name, float(value))
+            else:
+                q = r.get_q()
+                q[r.joint_index[name]] = float(value)
+                r.set_q_kinematic(q)
+        except Exception as exc:
+            self.report_error("robot", exc)
+
+    def robot_initial_pose(self):
+        r = self.driver.robot
+        if self.mode_index == 1:
+            r.set_target(r.q0)
+        else:
+            r.set_q_kinematic(r.q0)
 
     def reset(self):
         self.playing = False
@@ -561,7 +582,9 @@ class ManiSkillGaussianViewer:
         # the ID by window size keeps a position saved for another size from putting
         # the panel off-screen or over the viewport (user moves are still remembered).
         W, H = (int(v) for v in self.window.size)
-        win = R.UIWindow().Label(f"PArtTwin1D twin##{W}x{H}").Pos(max(10, W - 430), 30).Size(420, 480)
+        rob = self.driver.robot
+        n_rob = (sum(j.commanded for j in rob.joints) + 2) if rob is not None else 0
+        win = R.UIWindow().Label(f"PArtTwin1D twin##{W}x{H}").Pos(max(10, W - 430), 30).Size(420, 480 + 26 * n_rob)
         for line in info:
             win.append(R.UIDisplayText().Text(line))
         win.append(
@@ -579,6 +602,18 @@ class ManiSkillGaussianViewer:
                 .Callback((lambda name: lambda p: self.set_joint(name, p.value))(j.name)))
         joints.append(R.UIButton().Label("Reset to q0").Callback(lambda _: self.reset()))
         win.append(joints)
+        if rob is not None:
+            rs = R.UISection().Label(f"Robot ({rob.uid}): kinematic teleport | dynamics PD target").Expanded(True)
+            snap_q = snap.robot_target if self.mode_index == 1 else snap.robot_q
+            for j in rob.joints:
+                if not j.commanded:
+                    continue
+                rs.append(
+                    R.UISliderFloat().Label(f"{j.name.replace('panda_', '')} [{j.unit}]").Id(f"pt_robot_{j.index}")
+                    .Min(j.lower).Max(j.upper).Value(float(snap_q[j.index]))
+                    .Callback((lambda name: lambda p: self.set_robot_joint(name, p.value))(j.name)))
+            rs.append(R.UIButton().Label("Robot initial pose").Callback(lambda _: self.robot_initial_pose()))
+            win.append(rs)
         pb = R.UISection().Label("Kinematic sweep / physics").Expanded(False)
         pb.append(
             R.UICheckbox().Label("Play sweep (kinematic)").Bind(self, "playing"),

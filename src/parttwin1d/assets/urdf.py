@@ -28,10 +28,18 @@ class CollisionShape:
 
 
 @dataclass(frozen=True)
+class VisualMesh:
+    filename: Path            # absolute path (resolved relative to the URDF)
+    T_link_visual: np.ndarray
+    scale: tuple = (1.0, 1.0, 1.0)
+
+
+@dataclass(frozen=True)
 class URDFLink:
     name: str
     mass: float | None
     collisions: tuple[CollisionShape, ...] = ()
+    visuals: tuple[VisualMesh, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -125,7 +133,18 @@ def parse_urdf(path: str | Path) -> URDFModel:
             elif s.tag == "mesh":
                 sc = tuple(float(v) for v in s.attrib.get("scale", "1 1 1").split())
                 cols.append(CollisionShape("mesh", T, (), s.attrib.get("filename"), sc))
-        links[name] = URDFLink(name, _f(mass_el, "value"), tuple(cols))
+        vis = []
+        for ve in le.findall("visual"):
+            m = ve.find("geometry/mesh")
+            if m is None or not m.attrib.get("filename"):
+                continue
+            fn = m.attrib["filename"]
+            if fn.startswith("package://"):
+                fn = fn[len("package://"):]
+            vp = Path(fn) if Path(fn).is_absolute() else (path.parent / fn)
+            sc = tuple(float(v) for v in m.attrib.get("scale", "1 1 1").split())
+            vis.append(VisualMesh(vp.resolve(), _origin(ve.find("origin")), sc))
+        links[name] = URDFLink(name, _f(mass_el, "value"), tuple(cols), tuple(vis))
     joints: dict[str, URDFJoint] = {}
     for je in root.findall("joint"):
         name = je.attrib["name"]

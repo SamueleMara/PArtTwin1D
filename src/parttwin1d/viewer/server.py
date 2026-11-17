@@ -118,6 +118,20 @@ class GuiApp:
         cams = [RenderCamera.from_spec(c) for c in cfg.cameras]
         self.overlays = OverlayManager(self.server, self.urdf, cfg.links, self.renderer.scene.canonical, cams)
         self.overlays.update(self.coordinator.snapshot())
+        self.robot_view = None
+        snap0 = self.coordinator.snapshot()
+        if snap0.robot_q is not None:
+            from .robot_view import RobotMeshes
+
+            self.robot_view = RobotMeshes(self.server, self.coordinator.driver.robot.agent.urdf_path,
+                                          list(snap0.T_world_robot_link))
+            self.robot_view.update(snap0)
+            # robot meshes must be occluded by splats (and vice versa) also while orbiting
+            self.render_cb.options.depth_every_frame = True
+            c, r = self.object_center(), self.object_radius()
+            self.server.initial_camera.look_at = tuple(c)
+            self.server.initial_camera.position = tuple(
+                c + np.array([1.0, -1.4, 0.9]) / np.linalg.norm([1.0, -1.4, 0.9]) * 3.2 * r)
 
         from .controls import GuiControls
 
@@ -142,19 +156,32 @@ class GuiApp:
         host = self.server.get_host()
         return f"http://{'127.0.0.1' if host in ('0.0.0.0', '') else host}:{self.port}"
 
-    def object_center(self) -> np.ndarray:
+    def _scene_bounds(self):
         m = self.renderer.world_means()
-        return ((m.min(0).values + m.max(0).values) / 2).detach().cpu().numpy().astype(np.float64)
+        lo = m.min(0).values.detach().cpu().numpy().astype(np.float64)
+        hi = m.max(0).values.detach().cpu().numpy().astype(np.float64)
+        snap = self.coordinator.snapshot()
+        if getattr(self, "robot_view", None) is not None and snap is not None and snap.T_world_robot_link:
+            pts = np.array([T[:3, 3] for T in snap.T_world_robot_link.values()])
+            lo, hi = np.minimum(lo, pts.min(0)), np.maximum(hi, pts.max(0))
+        return lo, hi
+
+    def object_center(self) -> np.ndarray:
+        lo, hi = self._scene_bounds()
+        return (lo + hi) / 2
 
     def object_radius(self) -> float:
-        m = self.renderer.world_means()
-        return float(((m.max(0).values - m.min(0).values) / 2).norm().item()) or 0.5
+        lo, hi = self._scene_bounds()
+        return float(np.linalg.norm(hi - lo) / 2) or 0.5
 
     # ----------------------------------------------------------- events
     def _on_snapshot(self, snap):
         # Called in the simulation owner thread after each publish.
         self.overlays.update(snap)
+        if self.robot_view is not None:
+            self.robot_view.update(snap)
         self.controls.sync_joints(snap)
+        self.controls.sync_robot(snap)
         self.controls.sync_dynamics(snap)
         self.viewer.safe_rerender()
         self.request_calibrated_render()

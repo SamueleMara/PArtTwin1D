@@ -40,7 +40,8 @@ def _env_class():
     from mani_skill.utils.structs.types import SimConfig
 
     class ArticulatedTwinEnv(BaseEnv):
-        SUPPORTED_ROBOTS = ["none"]
+        # None: any ManiSkill-registered agent (cfg.robot.uid) or "none" (robot-free)
+        SUPPORTED_ROBOTS = None
         SUPPORTED_REWARD_MODES = ("none",)
         SUPPORTED_OBS_MODES = ("none", "state", "state_dict")
 
@@ -52,7 +53,10 @@ def _env_class():
             self._collision_proxies = collision_proxies
             self._viewer_options = viewer_options or {}
             self.twin = None
-            super().__init__(robot_uids="none", **kwargs)
+            robot = twin_config.robot
+            if robot is not None:
+                kwargs.setdefault("control_mode", robot.control_mode)
+            super().__init__(robot_uids=robot.uid if robot is not None else "none", **kwargs)
 
         @property
         def _default_sim_config(self):
@@ -86,11 +90,17 @@ def _env_class():
 
         @property
         def control_mode(self):
-            return None
+            return self.agent.control_mode if self.agent is not None else None
 
         def _load_agent(self, options, initial_agent_poses=None, build_separate=False):
+            robot = self._twin_config.robot
+            if robot is not None:
+                # explicit robot root pose, applied when ManiSkill builds the agent
+                T = robot.T_world_base
+                initial_agent_poses = sapien.Pose(p=T[:3, 3].tolist(), q=quat_from_matrix(T[:3, :3]).tolist())
             super()._load_agent(options, initial_agent_poses, build_separate)
-            assert self.agent is None, "ArticulatedTwinEnv must not create an agent"
+            if robot is None:
+                assert self.agent is None, "robot-free scene must not create an agent"
 
         def _load_scene(self, options):
             cfg = self._twin_config
@@ -126,6 +136,12 @@ def _env_class():
                     obj.angular_damping = s.link_angular_damping
 
         def _initialize_episode(self, env_idx, options):
+            robot = self._twin_config.robot
+            if self.agent is not None:
+                T = robot.T_world_base
+                self.agent.robot.set_pose(sapien.Pose(p=T[:3, 3].tolist(), q=quat_from_matrix(T[:3, :3]).tolist()))
+                rq = robot_initial_qpos(self.agent, robot.initial_qpos)
+                self.agent.reset(torch.as_tensor(rq, dtype=torch.float32, device=self.device)[None])
             q0 = initial_qpos(self.twin, self._twin_config.initial_q)
             self.twin.set_qpos(q0)
             self.twin.set_qvel(torch.zeros_like(q0))
@@ -133,12 +149,15 @@ def _env_class():
             # (cached by joint identity in get_joint_target_indices).
             self.twin.set_joint_drive_targets(q0, joints=self.twin.get_active_joints())
 
-        # --- robot-free overrides ------------------------------------------------
+        # --- robot-free overrides (BaseEnv dereferences self.agent) ---------------
         def get_state_dict(self):
-            # BaseEnv.get_state_dict dereferences self.agent (None here).
+            if self.agent is not None:
+                return super().get_state_dict()
             return self.scene.get_sim_state()
 
         def _get_obs_agent(self):
+            if self.agent is not None:
+                return super()._get_obs_agent()
             return dict()
 
         def _get_obs_extra(self, info):
@@ -179,6 +198,22 @@ def add_collision_proxy_visuals(articulation_builder) -> int:
                 continue
             n += 1
     return n
+
+
+def robot_initial_qpos(agent, spec) -> np.ndarray:
+    """Robot q0 from a keyframe name or an explicit list (agent active-joint order)."""
+    dof = len(agent.robot.get_active_joints())
+    if isinstance(spec, str):
+        kf = getattr(agent, "keyframes", {}) or {}
+        if spec not in kf:
+            raise ValueError(f"robot.initial_qpos: keyframe {spec!r} not defined for {agent.uid}; "
+                             f"available: {sorted(kf)}")
+        q = np.asarray(kf[spec].qpos, np.float64)
+    else:
+        q = np.asarray(spec, np.float64)
+    if q.shape != (dof,):
+        raise ValueError(f"robot.initial_qpos: expected {dof} values for {agent.uid}, got {q.shape}")
+    return q
 
 
 def initial_qpos(articulation, initial_q: dict):

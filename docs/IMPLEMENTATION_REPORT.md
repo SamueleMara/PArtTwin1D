@@ -341,3 +341,24 @@ limits` on every tick. Causes and fixes (verified identical on physx_cpu and phy
 * Validation (`tests/integration`): free torque vs closed form 0.17 %, PD vs ODE 0.2 mrad, limits
   hold under ±10 N·m, clamp note; browser test replays the user session with no errors.
 Tests: 76 unit, 36 integration, 14 browser GUI pass.
+
+### Addendum 6 — Franka Panda in the simulation (`robot:` config block)
+
+* Env: any ManiSkill-registered agent via `robot.uid` (tested: `panda`), explicit
+  `T_world_base` passed to `_load_agent`, keyframe/list `initial_qpos`; robot-free behaviour
+  unchanged. ManiSkill's `balance_passive_force` (gravity disabled on robot links) applies.
+* `sim/robot.py` RobotDriver: joints/limits/links from PhysX, action layout per sub-controller.
+  Bug found and fixed while validating: the Panda gripper controller takes a **normalized**
+  action ([-1,1] → [-0.01,0.04] m); sending metres made 0.04 m execute as 0.016 m.
+* Dynamics: every control step calls `env.step(action)` with the robot targets; kinematic mode
+  teleports with controller/drive targets synced. Snapshots carry robot q, targets, link poses.
+* GUIs: browser shows the robot `.glb` meshes (verified to be in the URDF link frame) posed per
+  snapshot, depth every frame for occlusion; robot sliders + initial pose in both GUIs.
+* Tests (real PhysX, both backends): base pose, keyframe, 2 s hold drift < 1e-3, PD arm error
+  < 2e-3 rad, gripper 0 / 0.03 m exact, teleport + hold; **contact**: scripted IK push opens the
+  door 0 → 0.93 rad (CPU) / 0.96 rad (GPU) monotonically, approach without contact. Browser
+  (headless): meshes posed from PhysX, slider teleport, PD tracking under physics, export.
+* Not run: the ManiSkill desktop window with the robot (avoided opening windows on the user's
+  display); run `python -m parttwin1d.cli.maniskill_gui --config configs/examples/hinged_box_panda.yaml`.
+* Limits: gsplat images/exports show the object only; robot-in-image compositing for visual
+  PPO observations is not implemented.

@@ -45,6 +45,7 @@ class GuiControls:
         gui.set_panel_label(f"PArtTwin1D — {app.cfg.object_name}")
         self._build_status()
         self._build_joints()
+        self._build_robot()
         self._build_playback()
         self._build_dynamics()
         self._build_camera()
@@ -130,6 +131,60 @@ class GuiControls:
             recent = time.time() - self._last_user_input.get(j.name, 0) < 0.5
             if not recent and abs(s.value - q) > 5e-4:
                 s.value = round(q, 4)
+
+    # ------------------------------------------------------------- robot
+    def _build_robot(self):
+        self.robot_sliders = {}
+        self.robot_md = None
+        joints = [j for j in self.coord.robot_joints() if j.commanded]
+        if not joints:
+            return
+        gui = self.server.gui
+        uid = self.coord.driver.robot.uid
+        snap = self.coord.snapshot()
+        with gui.add_folder(f"Robot ({uid})", expand_by_default=True):
+            gui.add_markdown("ManiSkill agent in the same PhysX scene. **Kinematic**: sliders teleport the robot. "
+                             "**Dynamics**: sliders set `pd_joint_pos` targets that the robot tracks under "
+                             "physics (it can push the object).")
+            for j in joints:
+                q = float(snap.robot_q[j.index])
+                label = f"{j.name.replace('panda_', '')} [{j.unit}]" + (" gripper" if j.unit == "m" else "")
+                step = 1e-3 if j.unit == "rad" else 1e-4
+                s = gui.add_slider(label, min=j.lower, max=j.upper, step=step, initial_value=q,
+                                   hint=f"{j.name}: limits [{j.lower:.4f}, {j.upper:.4f}] {j.unit}")
+                s.on_update(self._make_robot_cb(j.name))
+                self.robot_sliders[j.name] = s
+            b = gui.add_button("Initial pose (keyframe)")
+            b.on_click(lambda e: self._safe(self.coord.robot_rest))
+            if self.app.robot_view is not None:
+                vis = gui.add_checkbox("Show robot meshes", True)
+                vis.on_update(lambda e: self.app.robot_view.set_visible(vis.value))
+            self.robot_md = gui.add_markdown("")
+
+    def _make_robot_cb(self, name):
+        def cb(event):
+            if event.client is None:
+                return
+            self._last_user_input["robot:" + name] = time.time()
+            self._safe(self.coord.submit_robot_joint, name, float(event.target.value))
+        return cb
+
+    def sync_robot(self, snap):
+        if not self.robot_sliders or snap.robot_q is None:
+            return
+        shown = snap.robot_target if self.coord.mode == "dynamics" else snap.robot_q
+        idx = {n: i for i, n in enumerate(snap.robot_joint_names)}
+        for name, s in self.robot_sliders.items():
+            v = float(shown[idx[name]])
+            recent = time.time() - self._last_user_input.get("robot:" + name, 0) < 0.5
+            if not recent and abs(s.value - v) > 5e-4:
+                s.value = round(v, 4)
+        err = float(np.abs(snap.robot_q - snap.robot_target).max())
+        txt = (f"q vs target: max |Δ| = {err:.4f} · " +
+               ", ".join(f"{n.replace('panda_', '')}={snap.robot_q[i]:+.3f}" for n, i in idx.items()
+                         if n in self.robot_sliders))
+        if self.robot_md.content != txt:
+            self.robot_md.content = txt
 
     # ------------------------------------------------------------- playback
     def _build_playback(self):

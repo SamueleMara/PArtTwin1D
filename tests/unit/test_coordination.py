@@ -58,6 +58,7 @@ class FakeDriver:
 
     last_clamp_note = ""
     drive_mode = "free"
+    robot = None  # robot-free stand-in
 
     def set_drive_mode(self, mode):
         self._own()

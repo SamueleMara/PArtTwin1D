@@ -90,6 +90,26 @@ def inspect_config(path) -> "object":
             rep.error(f"initial_q.{jn}", f"{q} outside [{j.lower}, {j.upper}]")
         else:
             rep.ok(f"initial_q.{jn}", f"{q} {j.unit}")
+    if cfg.robot is not None:
+        rb = cfg.robot
+        f = "robot"
+        try:
+            from mani_skill.agents.registration import REGISTERED_AGENTS
+
+            if rb.uid not in REGISTERED_AGENTS:
+                rep.error(f"{f}.uid", f"{rb.uid!r} is not a registered ManiSkill agent")
+            else:
+                agent_cls = REGISTERED_AGENTS[rb.uid].agent_cls
+                kf = sorted(getattr(agent_cls, "keyframes", {}) or {})
+                if isinstance(rb.initial_qpos, str) and rb.initial_qpos not in kf:
+                    rep.error(f"{f}.initial_qpos", f"keyframe {rb.initial_qpos!r} not in {kf}")
+                rep.ok(f, f"ManiSkill agent {rb.uid!r} ({agent_cls.__name__}), control {rb.control_mode}, "
+                          f"initial {rb.initial_qpos!r}; base t = {np.round(rb.T_world_base[:3, 3], 4).tolist()} m")
+        except ImportError as exc:
+            rep.warn(f, f"cannot import ManiSkill to validate the agent ({exc})")
+        d = float(np.linalg.norm(rb.T_world_base[:2, 3] - cfg.T_world_root[:2, 3]))
+        if d < 0.3:
+            rep.warn(f"{f}.T_world_base", f"robot base only {d:.2f} m (xy) from the object root — check for overlap")
     for c in cfg.cameras:
         K = c.K
         f = f"cameras.{c.name}"

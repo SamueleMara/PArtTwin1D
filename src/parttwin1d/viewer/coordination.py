@@ -70,6 +70,7 @@ class SimulationCoordinator:
         self._cond = threading.Condition()
         self._commands: collections.deque = collections.deque()
         self._joint_targets: dict = {}
+        self._robot_targets: dict = {}
         self._req = 0
         self._applied_req = -1
         self._stop = False
@@ -141,6 +142,17 @@ class SimulationCoordinator:
             self._cond.notify_all()
             return rid
 
+    def submit_robot_joint(self, name: str, value: float) -> int:
+        """Robot joint: kinematic mode teleports, dynamics mode sets the PD target."""
+        with self._cond:
+            rid = self._next_req()
+            self._robot_targets[name] = (float(value), rid)
+            self._cond.notify_all()
+            return rid
+
+    def robot_joints(self):
+        return self.driver.robot.joints if self.driver is not None and self.driver.robot is not None else []
+
     def submit(self, kind: str, *args) -> int:
         with self._cond:
             if len(self._commands) >= self.MAX_COMMANDS:
@@ -153,6 +165,9 @@ class SimulationCoordinator:
     # convenience wrappers
     def reset(self):
         return self.submit("reset")
+
+    def robot_rest(self):
+        return self.submit("robot_rest")
 
     def play(self, joint: str | None = None):
         return self.submit("play", joint)
@@ -259,6 +274,8 @@ class SimulationCoordinator:
         self.dynamics.drive_target.clear()
         self.dynamics.last_input_note = ""
         self.driver.set_drive_mode("free")
+        if self.driver.robot is not None:  # robot holds its current pose under PD
+            self.driver.robot.set_target(self.driver.robot.get_q())
 
     def _apply(self, kind, args, rid) -> str:
         d = self.driver
@@ -285,6 +302,16 @@ class SimulationCoordinator:
             pb.phase = 0.5 * (q - j.lower) / (j.upper - j.lower) if j.upper > j.lower else 0.0
             pb.playing = True
             note = f"playing sweep of {j.name}"
+        elif kind == "robot_rest":
+            r = d.robot
+            if r is None:
+                raise ValueError("no robot in this scene")
+            if self.mode == "dynamics":
+                r.set_target(r.q0)
+                note = "robot PD target -> initial pose"
+            else:
+                r.set_q_kinematic(r.q0)
+                note = "robot teleported to initial pose"
         elif kind == "pause":
             pb.playing = False
             note = "paused"
@@ -362,7 +389,7 @@ class SimulationCoordinator:
             while True:
                 with self._cond:
                     animating = self.playback.playing or self.dynamics.running
-                    if not (self._stop or self._commands or self._joint_targets):
+                    if not (self._stop or self._commands or self._joint_targets or self._robot_targets):
                         if animating:
                             self._cond.wait(max(0.0, next_tick - time.perf_counter()))
                         else:
@@ -373,6 +400,8 @@ class SimulationCoordinator:
                     self._commands.clear()
                     targets = dict(self._joint_targets)
                     self._joint_targets.clear()
+                    rtargets = dict(self._robot_targets)
+                    self._robot_targets.clear()
                 notes = []
                 changed = False
                 for kind, args, rid in commands:
@@ -410,6 +439,25 @@ class SimulationCoordinator:
                     except Exception as exc:
                         self._report("joint input", exc)
                     self._applied_req = max(self._applied_req, max(r for _, r in targets.values()))
+                    changed = True
+                if rtargets:
+                    try:
+                        r = self.driver.robot
+                        if r is None:
+                            raise ValueError("no robot in this scene")
+                        base = r.target.copy() if self.mode == "dynamics" else r.get_q()
+                        for name, (v, _) in rtargets.items():
+                            if name not in r.joint_index:
+                                raise KeyError(f"unknown robot joint {name!r}")
+                            base[r.joint_index[name]] = v
+                        if self.mode == "dynamics":
+                            r.set_target(base)
+                            notes.append("robot PD target set" + ("" if self.dynamics.running else " (physics paused)"))
+                        else:
+                            r.set_q_kinematic(base)
+                    except Exception as exc:
+                        self._report("robot input", exc)
+                    self._applied_req = max(self._applied_req, max(rid for _, rid in rtargets.values()))
                     changed = True
                 now = time.perf_counter()
                 if (self.playback.playing or self.dynamics.running) and now >= next_tick:

@@ -9,8 +9,8 @@ import json
 from pathlib import Path
 
 from .schema import (
-    CAMERA_KEYS, LINK_KEYS, RENDER_KEYS, SCHEMA_VERSION, SIM_KEYS, TOP_LEVEL_KEYS, VIEWER_KEYS,
-    CameraSpec, LinkBinding, ObjectConfig, RenderSettings, SimSettings, ViewerSettings,
+    CAMERA_KEYS, LINK_KEYS, RENDER_KEYS, ROBOT_KEYS, SCHEMA_VERSION, SIM_KEYS, TOP_LEVEL_KEYS, VIEWER_KEYS,
+    CameraSpec, LinkBinding, ObjectConfig, RenderSettings, RobotSettings, SimSettings, ViewerSettings,
 )
 from .validate import ConfigError, K_field, require_keys, resolve_path, rgb_field, se3_field
 
@@ -98,6 +98,31 @@ def _parse_sim(d: dict) -> SimSettings:
     return out
 
 
+INTERACTIVE_CONTROL_MODES = ("pd_joint_pos",)
+
+
+def _parse_robot(d) -> RobotSettings | None:
+    if d is None:
+        return None
+    require_keys(d, ROBOT_KEYS, "robot")
+    uid = d.get("uid")
+    if not isinstance(uid, str) or not uid:
+        raise ConfigError("robot.uid: required ManiSkill agent uid, e.g. 'panda'")
+    if "T_world_base" not in d:
+        raise ConfigError("robot.T_world_base: required (robot root pose in the world; never assumed)")
+    mode = str(d.get("control_mode", "pd_joint_pos"))
+    if mode not in INTERACTIVE_CONTROL_MODES:
+        raise ConfigError(f"robot.control_mode: {mode!r} not supported for interactive control; "
+                          f"use one of {INTERACTIVE_CONTROL_MODES} (absolute joint targets)")
+    iq = d.get("initial_qpos", "rest")
+    if not isinstance(iq, str):
+        try:
+            iq = [float(v) for v in iq]
+        except TypeError as exc:
+            raise ConfigError("robot.initial_qpos: keyframe name or list of numbers") from exc
+    return RobotSettings(uid, se3_field(d["T_world_base"], "robot.T_world_base"), mode, iq)
+
+
 def _parse_camera(c: dict, idx: int) -> CameraSpec:
     where = f"cameras[{idx}]"
     require_keys(c, CAMERA_KEYS, where)
@@ -177,6 +202,7 @@ def load_config(path: str | Path, *, check_files: bool = True) -> ObjectConfig:
         render=_parse_render(d.get("render", {}) or {}),
         viewer=_parse_viewer(d.get("viewer", {}) or {}),
         sim=_parse_sim(d.get("sim", {}) or {}),
+        robot=_parse_robot(d.get("robot")),
     )
     if check_files:
         from ..assets.urdf import check_bindings

@@ -58,4 +58,23 @@ Copy `configs/real_object.template.yaml` next to your export, fill in the
 calibration, then run `parttwin inspect` before the GUI. See
 `docs/urdf_and_gaussians.md` and `docs/coordinate_frames.md`.
 
-Scope today: one articulated object, no robot, no background Gaussians, no PPO.
+## Robot
+
+Add a ManiSkill robot to the same PhysX scene with a `robot:` block (see
+`configs/examples/hinged_box_panda.yaml`, Franka Panda):
+
+```yaml
+robot:
+  uid: panda                 # any ManiSkill-registered agent; tested: panda
+  T_world_base: [[0,-1,0,0.40],[1,0,0,-0.75],[0,0,1,0],[0,0,0,1]]   # explicit root pose
+  control_mode: pd_joint_pos # absolute joint targets (interactive control)
+  initial_qpos: rest         # agent keyframe or explicit list
+```
+
+Both GUIs show it (browser: robot `.glb` meshes posed from PhysX, depth-composited with
+the splats; ManiSkill window: SAPIEN meshes) with per-joint sliders: kinematic mode
+teleports, dynamics mode sets PD targets the robot tracks under physics — it can push
+the object (tested: door opened 0 → 0.93 rad by contact).
+
+Scope today: one articulated object + optional ManiSkill robot; no background Gaussians, no PPO.
+Gsplat images/exports contain the object only (robot state is in the metadata).
