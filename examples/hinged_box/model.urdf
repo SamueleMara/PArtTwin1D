@@ -11,8 +11,6 @@
     <collision><origin xyz="0.52 -0.03 0.34"/><geometry><box size="0.03 0.03 0.71"/></geometry></collision>
     <collision><origin xyz="0.26 -0.03 0.0"/><geometry><box size="0.55 0.03 0.03"/></geometry></collision>
     <collision><origin xyz="0.26 -0.03 0.68"/><geometry><box size="0.55 0.03 0.03"/></geometry></collision>
-    <!-- RGB axis-triad marker block: triad origin (-0.15, 0, 0), arms 0.15 m along +X/+Y/+Z -->
-    <collision><origin xyz="-0.08 0.07 0.07"/><geometry><box size="0.18 0.18 0.18"/></geometry></collision>
   </link>
   <link name="door_link">
     <inertial><origin xyz="0.265 0 0.34"/><mass value="1.0"/>

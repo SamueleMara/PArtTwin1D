@@ -78,7 +78,7 @@ def test_urdf_parse_and_bindings(hinged_cfg):
     assert j.movable and j.unit == "rad" and (j.lower, j.upper) == (0.0, 1.57)
     np.testing.assert_allclose(j.axis, [0, 0, 1])
     assert m.root_links == ["base_link"]
-    assert len(m.links["base_link"].collisions) == 5
+    assert len(m.links["base_link"].collisions) == 4  # 2 posts + 2 rails (marker block removed)
 
 
 def test_fixture_alignment_by_collision_containment(hinged_cfg):

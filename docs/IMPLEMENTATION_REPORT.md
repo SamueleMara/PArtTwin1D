@@ -422,3 +422,11 @@ Tests: 76 unit, 36 integration, 14 browser GUI pass.
   snap to each real camera). Not modelled: Inspire RH56 hand, force-sensor geometry; real
   objects have no URDF/per-link splats here yet.
 
+### Addendum 9 — fixture axis triad removed
+
+The RGB axis triad Gaussians (and the matching marker collision box in `model.urdf`) were
+removed from the hinged-box fixture: they read as a fake reference frame in the scene. Base
+PLY is now the four frame posts only; `generate_fixture.py` regenerated both PLYs (door SH
+noise changes because the RNG stream is shared). Sections above that mention the triad and the
+385-Gaussian base describe the earlier fixture.
+

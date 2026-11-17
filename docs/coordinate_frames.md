@@ -69,8 +69,9 @@ bit-identical (`test_no_drift_and_canonical_immutable`).
 * Resizing a calibrated camera scales K exactly: `fx·sx, fy·sy, cx·sx, cy·sy`.
 * **Viser/nerfview** cameras are already OpenCV (`+Z` forward, `+Y` down; see
   `CameraHandle.wxyz` docstring in viser 1.1.1). No OpenGL flip is applied —
-  verified by the RGB axis triad in the fixture (red +X, green +Y, blue +Z up in
-  the GUI screenshots) and by `test_optical_axes_positive_and_negative`.
+  verified by an RGB axis triad that the fixture carried at the time (red +X,
+  green +Y, blue +Z up in the GUI screenshots; since removed from the fixture) and
+  by `test_optical_axes_positive_and_negative`.
 * GUI orbit cameras use a **virtual** K (`fx = fy = H/2/tan(fov_y/2)`, centred
   principal point — identical to `nerfview.CameraState.get_K`). Calibrated
   intrinsics are only used in calibrated mode (offline render, exports, the

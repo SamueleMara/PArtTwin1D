@@ -5,9 +5,7 @@ NOT a reconstruction and NOT a substitute for real object PLYs. Designed to
 exercise the frame contract:
 
 * ``base.ply`` is stored directly in ``base_link`` coordinates
-  (``T_link_ply = I`` stated explicitly in the config) and contains an
-  RGB axis triad (+X red, +Y green, +Z blue) at (-0.15, 0, 0) for viewer
-  convention checks.
+  (``T_link_ply = I`` stated explicitly in the config): the four frame posts.
 * ``door.ply`` is stored in a *different* frame ``P_door``: centred on the
   panel and rotated +90 deg about X. ``T_link_ply`` (``DOOR_T_LINK_PLY``)
   maps it into ``door_link``; dropping it would visibly misplace the door.
@@ -54,13 +52,6 @@ def base_gaussians(rng):
         p = _segment(*seg, step=0.008)
         pts.append(p)
         cols.append(np.tile(gray, (len(p), 1)))
-    o = np.array([-0.15, 0.0, 0.0])
-    for axis, rgb in ((0, (0.9, 0.1, 0.1)), (1, (0.1, 0.8, 0.1)), (2, (0.1, 0.2, 0.95))):
-        e = np.zeros(3)
-        e[axis] = 0.15
-        p = _segment(o + 0.01 * e / 0.15, o + e, step=0.006)
-        pts.append(p)
-        cols.append(np.tile(rgb, (len(p), 1)))
     pts = np.concatenate(pts)
     cols = np.concatenate(cols)
     n = len(pts)
