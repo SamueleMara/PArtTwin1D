@@ -9,8 +9,8 @@ import json
 from pathlib import Path
 
 from .schema import (
-    CAMERA_KEYS, LINK_KEYS, RENDER_KEYS, ROBOT_KEYS, SCHEMA_VERSION, SIM_KEYS, TOP_LEVEL_KEYS, VIEWER_KEYS,
-    CameraSpec, LinkBinding, ObjectConfig, RenderSettings, RobotSettings, SimSettings, ViewerSettings,
+    BACKGROUND_KEYS, CAMERA_KEYS, LINK_KEYS, RENDER_KEYS, ROBOT_KEYS, SCHEMA_VERSION, SIM_KEYS, TOP_LEVEL_KEYS, VIEWER_KEYS,
+    BackgroundSettings, CameraSpec, LinkBinding, ObjectConfig, RenderSettings, RobotSettings, SimSettings, ViewerSettings,
 )
 from .validate import ConfigError, K_field, require_keys, resolve_path, rgb_field, se3_field
 
@@ -175,6 +175,19 @@ def load_config(path: str | Path, *, check_files: bool = True) -> ObjectConfig:
         seen_plys[ply] = name
         links.append(LinkBinding(str(name), ply, se3_field(ld["T_link_ply"], f"{where}.T_link_ply")))
 
+    background = None
+    if d.get("background") is not None:
+        bd = d["background"]
+        require_keys(bd, BACKGROUND_KEYS, "background")
+        for k in ("ply", "T_world_ply"):
+            if k not in bd:
+                raise ConfigError(f"background.{k}: required")
+        bply = resolve_path(base, bd["ply"], "background.ply", check_files)
+        if bply in seen_plys:
+            raise ConfigError(f"background.ply: same file already bound to link {seen_plys[bply]!r}")
+        background = BackgroundSettings(bply, se3_field(bd["T_world_ply"], "background.T_world_ply"),
+                                        str(bd.get("notes", "")))
+
     cams_d = d.get("cameras", [])
     if not isinstance(cams_d, list):
         raise ConfigError("cameras: expected a list")
@@ -203,6 +216,7 @@ def load_config(path: str | Path, *, check_files: bool = True) -> ObjectConfig:
         viewer=_parse_viewer(d.get("viewer", {}) or {}),
         sim=_parse_sim(d.get("sim", {}) or {}),
         robot=_parse_robot(d.get("robot")),
+        background=background,
     )
     if check_files:
         from ..assets.urdf import check_bindings

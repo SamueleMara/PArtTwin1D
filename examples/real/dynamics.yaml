@@ -1,0 +1,44 @@
+# Physical parameters of the real objects (estimates from what the objects are; see the dataset RGB).
+# Applied to examples/real/<obj>_ep0/model.urdf by `parttwin export-object --dynamics` (joint kinematics,
+# limits and collision geometry are not touched). Units:
+#   mass kg; inertia = the link's collision-box inertia rescaled to the mass (uniform density)
+#   friction / damping `at: joint`  -> joint units (N m, N m s/rad revolute; N, N s/m prismatic)
+#                      `at: part`   -> a force at the moving part (N, N s/m), converted for a revolute joint
+#                                      with the lever r = distance axis -> part COM: tau = F r, c = c_lin r^2
+#                                      (the asset's matchbox / suitcase "hinges" have r = 0.30 / 0.72 m: the real
+#                                      motion is a slide, so its resistance is a sliding force)
+red_fridge:
+  object: Frescolino ~25 L mini fridge; the door swings
+  static_mass_kg: 9.0
+  moving_mass_kg: 1.0
+  mass_basis: plastic door shell + foam + gasket + liner ~1 kg; whole fridge ~10 kg
+  friction: {value: 0.2, at: joint, basis: "plastic pin hinge; the real door holds its angle when released (> max gravity torque 0.10 N m)"}
+  damping: {value: 0.02, at: joint, basis: plastic pin hinge}
+black_box:
+  object: black polypropylene hard case; the lid lifts
+  static_mass_kg: 1.5
+  moving_mass_kg: 0.45
+  mass_basis: ~3 mm PP shell (~2.7 kg/m2) over the lid top + rim ~0.35 kg, plus latch halves / hinge knuckles
+  friction: {value: 0.1, at: joint, basis: moulded pin hinge, free swinging (a slightly opened lid falls shut)}
+  damping: {value: 0.02, at: joint, basis: moulded pin hinge}
+light_blue_box:
+  object: Makita aluminium tool case; the bottom drawer slides
+  static_mass_kg: 4.5
+  moving_mass_kg: 1.3
+  mass_basis: aluminium-framed drawer 42 x 30 x 11 cm with MDF bottom and felt lining
+  friction: {value: 3.2, at: part, basis: "drawer on unbearinged aluminium / wood runners: mu ~0.25 x m g"}
+  damping: {value: 2.0, at: part, basis: sliding runners}
+matchbox:
+  object: box of long matches; the tray is pushed into the sleeve
+  static_mass_kg: 0.02
+  moving_mass_kg: 0.06
+  mass_basis: cardboard tray + ~50 long matches
+  friction: {value: 0.3, at: part, basis: cardboard tray sliding in its sleeve (stays wherever it is left)}
+  damping: {value: 0.5, at: part, basis: cardboard on cardboard}
+orange_suitecase:
+  object: hard-shell cabin trolley; the telescopic handle is pushed in
+  static_mass_kg: 3.5
+  moving_mass_kg: 0.35
+  mass_basis: two aluminium tubes + grip of the extended handle section
+  friction: {value: 5.0, at: part, basis: unlocked telescopic tubes sliding (stays wherever it is left)}
+  damping: {value: 2.0, at: part, basis: tube-in-tube sliding}

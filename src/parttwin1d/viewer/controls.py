@@ -241,6 +241,8 @@ class GuiControls:
                                         initial_value=app.viewer.render_tab_state.viewer_res)
             self.r_bg = gui.add_rgb("Background", tuple(int(255 * v) for v in app.cfg.render.background_rgb))
             self.r_occ = gui.add_checkbox("Occlude overlays by splats", opt.occlude_overlays)
+            self.r_scene_bg = gui.add_checkbox("Show background (static room splats)", True,
+                                               disabled=not app.renderer.has_background)
             gui.add_markdown("Depth = expected optical-Z (m) from gsplat RGB+ED; background is NaN.")
 
         def changed(e):
@@ -253,9 +255,13 @@ class GuiControls:
             opt.occlude_overlays = bool(self.r_occ.value)
             app.viewer.render_tab_state.viewer_res = int(self.r_res.value)
             app.renderer.set_background(np.array(self.r_bg.value) / 255.0)
+            if app.renderer.has_background:
+                from ..config.schema import BACKGROUND_LINK
+
+                app.renderer.set_link_visible(BACKGROUND_LINK, bool(self.r_scene_bg.value))
             app.rerender_all()
             app.request_calibrated_render()
-        for h in (self.r_mode, self.r_dmin, self.r_dmax, self.r_sh, self.r_res, self.r_bg, self.r_occ):
+        for h in (self.r_mode, self.r_dmin, self.r_dmax, self.r_sh, self.r_res, self.r_bg, self.r_occ, self.r_scene_bg):
             h.on_update(changed)
 
     # ------------------------------------------------------------- overlays

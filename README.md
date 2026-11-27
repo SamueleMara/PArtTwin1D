@@ -124,5 +124,73 @@ this check is evidence, not a calibration. Not modelled: the Inspire RH56 hand (
 `final_*` recordings), the real force-sensor/adapter geometry (the tool is a thin cylinder of
 the calibrated length). The object is a stand-in (hinged-box fixture placed on the fridge).
 
+### Real red fridge + Doosan (estimated hinge physics)
+
+`configs/real/red_fridge_doosan.yaml`: the RigEuler3DGS Phase-5 splats of the red fridge
+(`.../ours_phase45_cautious_real_v2_sim_assets/red_fridge/final_red_fridge_episode_000000`)
+with the real Doosan rig. That asset ships visuals + kinematics only (`BLOCKED_MISSING_PHYSICS`),
+so `examples/real/red_fridge_ep0/make_model.py` writes `model.urdf` + `physics.yaml`: oriented
+collision boxes fitted robustly to the splats (door slab, hollow cabinet with open front),
+closed stop = the reconstruction's closed plateau (0.833 rad), and **estimated** door mass
+(1 kg), hinge Coulomb friction (0.2 N·m, it must exceed the 0.10 N·m gravity torque about the
+tilted axis because the real door stays put) and viscous damping (0.02 N·m·s/rad). URDF
+`<dynamics friction>` is now simulated as Coulomb friction (force-limited velocity drive: sticks
+below F, slides at F).
+
+```bash
+parttwin gui --config configs/real/red_fridge_doosan.yaml
+```
+
+Check: replaying the recorded robot motion (IK, 50 Hz PD tracking) under physics, the simulated
+door follows the reconstructed door angle with mean error 0.014 rad (max 0.077 rad), closes at
+the same time and stays shut while the robot retracts (`tests/integration/test_red_fridge.py`).
+
+### Static room background (all real datasets)
+
+`configs/real/backgrounds/static_bg_dual_cam0_cam2_20261123_153949.yaml` describes the empty-room
+3DGS (`assets/real_objects/static_bg_dual_cam0_cam2_20261123_153949*`). Its capture names the
+cameras differently from the robot rigs: **capture `cam_000` = rig `cam_001`, capture `cam_002` =
+rig `cam_002`** (same physical cameras; real images coincide within 0-2 px across sessions).
+The capture had refined cam_002 by 3.9 deg relative to cam_000, which the robot contradicts, so
+`parttwin refit-background` re-calibrated the capture cameras onto the rig poses and re-fitted the
+splats (cam_002 photometric L1 0.051 -> 0.0004). `parttwin import-real` now adds a `background:`
+block to every real config (default spec above, `--background none` to skip), placed through the
+mapped camera: identity for the 7 episodes of 2026-10-21, the operator base registration G for the
+110 `final_*` episodes; `fridge_plastic_20261016` (cameras re-mounted) falls back to identity with a
+warning. Toggle it in the GUI ("Show background") or the web viewer (Render panel).
+Not covered: `cam_000`'s view of the room (never captured; renders as streaks).
+
+With a real object standing directly on the table, pass `--ground-background` to
+`import-real`. The fridge and robot stay fixed. The background is rotated and translated
+so its fitted table plane coincides with the actual planar lower face of the static
+collision floor. This replaces the earlier single-point vertical adjustment, which
+could select four vertices from different faces of a tilted thin box.
+
+Red fridge: floor centre Z **-64.275 mm**, fitted table before grounding **+13.822 mm**,
+correction at that location **-78.097 mm** and background rotation **4.445 degrees**.
+The fitted planes coincide algebraically over the whole floor; an independent background
+refit gives **0.736 mm** height residual, **0.141 degrees** normal difference, and at most
+**1.23 mm** corner-to-plane residual. The floor is collision geometry estimated from the
+real object's reconstruction, not surveyed ground truth. All RGB-D/COLMAP camera
+calibration, object geometry, robot poses and TCP transforms stay unchanged.
+
+See [the grounding report](docs/red_fridge_background_grounding.md) and
+`configs/real/red_fridge_background_grounding.json`. This is a simulator-only background
+placement; it is not a correction to the acquisition calibration. Other scene configs
+keep their existing background placements.
+
+### All real objects (one object + background + robot)
+
+`parttwin build-object` writes a URDF + `physics.yaml` for a RigEuler3DGS sim asset (kinematics
+unchanged; body = hollow box from the object's own splat cluster, open on the side its part closes;
+part = oriented box, carved so no recorded tool position is inside it, plus a contact pad where the
+recorded tool tip pushed it; closed stop = observed end nearest the body; estimated mass / friction).
+Scenes (`configs/real/<obj>_doosan.yaml`): `red_fridge`, `light_blue_box` (drawer), `matchbox`,
+`orange_suitecase` (handle), `black_box` (lid). Replaying the recorded robot motion, the part follows
+the reconstruction: mean error fridge 0.014 rad, drawer 0.010 m, matchbox 0.024 rad, suitcase 0.020 rad.
+Black box: its reconstructed hinge does not match the tool path (tip drifts 59 mm in the lid frame), so
+no contact pad and the replay does not open the lid. The box, matchbox and suitcase stand on cardboard
+pedestals that are in neither reconstruction (they float; the background is not grounded for them).
+
 Scope today: one articulated object + optional ManiSkill robot; no background Gaussians, no PPO.
 Gsplat images/exports contain the object only (robot state is in the metadata).

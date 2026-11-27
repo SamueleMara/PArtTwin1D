@@ -81,7 +81,8 @@ def gsplat_cuda_available() -> tuple[bool, str]:
 
 class ArticulatedGaussianRenderer:
     def __init__(self, scene: GaussianScene, *, background=(1.0, 1.0, 1.0), sh_degree: int = -1,
-                 near_plane: float = 0.01, far_plane: float = 100.0, alpha_threshold: float = 0.01):
+                 near_plane: float = 0.01, far_plane: float = 100.0, alpha_threshold: float = 0.01,
+                 static_links: dict | None = None):
         import torch
 
         if scene.means.device.type != "cuda":
@@ -103,17 +104,59 @@ class ArticulatedGaussianRenderer:
         self._revision = None
         self._snapshot = None
         self._onehot = None
+        # Gaussian sets fixed in the world (e.g. the static room background): pose
+        # given once, never part of the articulation, rendered in the same call.
+        self.static_links = {k: np.asarray(v, np.float64) for k, v in (static_links or {}).items()}
+        unknown = set(self.static_links) - set(scene.link_names)
+        if unknown:
+            raise RendererError(f"static links {sorted(unknown)} not in the Gaussian scene")
+        self._hidden: set = set()
+        self._opacities = scene.opacities
 
     # ---------------------------------------------------------------- set-up
     @classmethod
     def from_config(cls, cfg, device: str = "cuda") -> "ArticulatedGaussianRenderer":
+        from ..config.schema import BACKGROUND_LINK, LinkBinding
+
         r = cfg.render
-        return cls(load_scene(cfg.links, device), background=r.background_rgb, sh_degree=r.sh_degree,
-                   near_plane=r.near_plane, far_plane=r.far_plane, alpha_threshold=r.alpha_threshold)
+        bindings, static = list(cfg.links), {}
+        bg = getattr(cfg, "background", None)
+        if bg is not None:
+            # PLY -> world is the whole transform; the pseudo-link sits at the world origin
+            bindings.append(LinkBinding(BACKGROUND_LINK, bg.ply, bg.T_world_ply))
+            static[BACKGROUND_LINK] = np.eye(4)
+        return cls(load_scene(bindings, device), background=r.background_rgb, sh_degree=r.sh_degree,
+                   near_plane=r.near_plane, far_plane=r.far_plane, alpha_threshold=r.alpha_threshold,
+                   static_links=static)
 
     @property
     def link_names(self) -> tuple[str, ...]:
         return self.scene.link_names
+
+    @property
+    def has_background(self) -> bool:
+        from ..config.schema import BACKGROUND_LINK
+
+        return BACKGROUND_LINK in self.static_links
+
+    def set_link_visible(self, name: str, visible: bool) -> None:
+        """Show/hide one Gaussian set (zero opacity; same single rasterization call)."""
+        import torch
+
+        if name not in self.scene.link_names:
+            raise RendererError(f"unknown Gaussian set {name!r}")
+        with self._lock:
+            (self._hidden.discard if visible else self._hidden.add)(name)
+            op = self.scene.opacities
+            if self._hidden:
+                op = op.clone()
+                for n in self._hidden:
+                    op[self.scene.link_slice(self.scene.link_names.index(n))] = 0.0
+            self._opacities = op
+            self._revision = None  # force re-render paths that cache on revision
+
+    def link_visible(self, name: str) -> bool:
+        return name not in self._hidden
 
     @property
     def gaussian_count(self) -> int:
@@ -124,7 +167,7 @@ class ArticulatedGaussianRenderer:
         names = articulation_or_links.links_map.keys() if hasattr(articulation_or_links, "links_map") \
             else articulation_or_links
         names = set(names)
-        absent = [n for n in self.scene.link_names if n not in names]
+        absent = [n for n in self.scene.link_names if n not in names and n not in self.static_links]
         if absent:
             raise RendererError(f"Gaussian-bound links {absent} not in articulation links {sorted(names)}")
         self._bound = True
@@ -142,6 +185,8 @@ class ArticulatedGaussianRenderer:
     def update_from_link_poses(self, T_world_link: dict, *, revision=None, snapshot=None) -> None:
         import torch
 
+        if self.static_links:
+            T_world_link = {**self.static_links, **{k: v for k, v in T_world_link.items() if k not in self.static_links}}
         missing = [n for n in self.scene.link_names if n not in T_world_link]
         if missing:
             raise RendererError(f"pose missing for bound links {missing}")
@@ -202,7 +247,7 @@ class ArticulatedGaussianRenderer:
                 bg = torch.cat([bg, torch.zeros((C, oh.shape[-1]), device=self.device)], dim=-1)
             out, alphas, _meta = rasterization(
                 means=self.adapter.means_w, quats=self.adapter.quats_w, scales=self.scene.scales,
-                opacities=self.scene.opacities, colors=colors.contiguous(), viewmats=viewmats, Ks=Ks,
+                opacities=self._opacities, colors=colors.contiguous(), viewmats=viewmats, Ks=Ks,
                 width=W, height=H, near_plane=self.near_plane, far_plane=self.far_plane,
                 sh_degree=None, backgrounds=bg.contiguous(), render_mode="RGB+ED",
                 # packed=True + backgrounds trips an assertion in gsplat 1.5.3
@@ -251,6 +296,14 @@ class ArticulatedGaussianRenderer:
         self.update_from_snapshot(snapshot)
         return self.render_batch(cameras, segmentation=segmentation)
 
-    def world_means(self):
-        """Current world-frame Gaussian means (GPU, read-only view for tests/overlays)."""
-        return self.adapter.means_w
+    def world_means(self, include_static: bool = True):
+        """Current world-frame Gaussian means (GPU, read-only view for tests/overlays).
+
+        include_static=False: articulated object only (camera framing ignores the background).
+        """
+        if include_static or not self.static_links:
+            return self.adapter.means_w
+        import torch
+
+        keep = [self.scene.link_slice(i) for i, n in enumerate(self.scene.link_names) if n not in self.static_links]
+        return torch.cat([self.adapter.means_w[s] for s in keep])

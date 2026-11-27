@@ -161,7 +161,7 @@ def _make_plugin_class():
                 snap = app.current_snapshot()
                 cam = window_render_camera(self.viewer.window, app.render_scale)
                 key = (snap.revision, cam.width, cam.height, cam.K.tobytes(), cam.T_world_camera.tobytes(),
-                       app.sh_degree)
+                       app.sh_degree, app.show_background)
                 if key == self._key:
                     return  # nothing changed: keep the uploaded layer
                 import torch
@@ -275,7 +275,7 @@ class ManiSkillGaussianViewer:
         self.errors = ([msg] + self.errors)[:4]
 
     def object_center_radius(self, include_robot: bool = False):
-        m = self.renderer.world_means()
+        m = self.renderer.world_means(include_static=False)
         lo = m.min(0).values.cpu().numpy().astype(np.float64)
         hi = m.max(0).values.cpu().numpy().astype(np.float64)
         rob = getattr(self, "driver", None) and self.driver.robot
@@ -384,6 +384,19 @@ class ManiSkillGaussianViewer:
     def show_proxies(self, v):
         self._set_proxy_visibility(bool(v))
 
+    @property
+    def show_background(self) -> bool:
+        from ..config.schema import BACKGROUND_LINK
+
+        return self.renderer.has_background and self.renderer.link_visible(BACKGROUND_LINK)
+
+    @show_background.setter
+    def show_background(self, v):
+        from ..config.schema import BACKGROUND_LINK
+
+        if self.renderer.has_background:
+            self.renderer.set_link_visible(BACKGROUND_LINK, bool(v))
+
     def current_snapshot(self):
         """Fresh snapshot when q / link poses changed (also via SAPIEN's own joint sliders)."""
         art = self.env.twin
@@ -479,8 +492,18 @@ class ManiSkillGaussianViewer:
         export_result(self.renderer.render(cam, segmentation=True), out, "viewer_gaussians",
                       {"camera_kind": "SAPIEN viewer camera (FOV-based pinhole)"})
         for spec in self.cfg.cameras:
-            export_result(self.renderer.render(RenderCamera.from_spec(spec), segmentation=True), out, spec.name,
-                          {"camera_kind": "calibrated exact K"})
+            res = self.renderer.render(RenderCamera.from_spec(spec), segmentation=True)
+            meta = {"camera_kind": "calibrated exact K"}
+            if self.env.unwrapped.agent is not None:
+                from ..rendering.robot_layer import composite_robot, robot_layer
+
+                try:  # robot meshes from SAPIEN (same camera as a ManiSkill sensor), depth-tested with the Gaussians
+                    res = composite_robot(res, robot_layer(self.env, spec.name))
+                    meta["robot"] = "SAPIEN sensor camera, depth-composited"
+                except Exception as exc:
+                    self.report_error(f"robot layer {spec.name}", exc)
+                    meta["robot"] = f"missing: {type(exc).__name__}: {exc}"
+            export_result(res, out, spec.name, meta)
         (out / "state.json").write_text(json.dumps({"snapshot": snap.to_json()}, indent=2))
         self.status_lines = [f"saved {out}"]
         return out
@@ -589,6 +612,10 @@ class ManiSkillGaussianViewer:
         win.append(
             R.UICheckbox().Label("Show Gaussians (gsplat layer)").Bind(self, "show_gaussians"),
             R.UICheckbox().Label("Show collision proxies (occlude splats)").Bind(self, "show_proxies"),
+        )
+        if self.renderer.has_background:
+            win.append(R.UICheckbox().Label("Show background (static room splats)").Bind(self, "show_background"))
+        win.append(
             R.UISliderFloat().Label("Gaussian render scale").Min(0.25).Max(1.0).Bind(self, "render_scale"),
             R.UIInputInt().Label("SH degree").Bind(self, "sh_degree"),
         )

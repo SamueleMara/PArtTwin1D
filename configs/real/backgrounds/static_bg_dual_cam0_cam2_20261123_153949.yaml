@@ -1,0 +1,31 @@
+# Static room background (empty corner: table + 2 walls), 3DGS from ONE snapshot of 2 cameras.
+# Source capture: Backup_09_10_26/Sapien/output/dual_cam0_cam2_20261123_153949 (coordinate_frame base_link,
+# calibration SINGLE_SNAPSHOT_RELATIVE_REFINEMENT_BASE_ANCHOR_UNVERIFIED), trained model
+# assets/real_objects/static_bg_dual_cam0_cam2_20261123_153949 (iteration 30000).
+#
+# The capture names its cameras differently from the robot rigs (same physical cameras: the
+# real images coincide within 0-2 px across sessions):
+camera_map:                           # background capture name -> rig camera name
+  cam_000: cam_001
+  cam_002: cam_002
+#
+# Camera calibration: the capture refined cam_002 relative to cam_000 by 20.5 mm / 3.92 deg; the
+# datasets keep the rig calibration, which the robot supports (real-check depth residual in
+# cam_002: 1.1-1.2 cm with the rig pose vs 2.5-4.5 cm with the refined pose). One rigid placement
+# could not fit both views (best compromise 25 px / 14.5 px reprojection error). So the capture
+# cameras were re-calibrated onto the rig poses (reference rig: black_box_20261021_161154, whose
+# cam_001 the capture's cam_000 already equals) and the splats re-fitted under them
+# (parttwin1d.assets.background_refit, 3000 it., L1+SSIM+0.05 depth): cam_002 photometric L1
+# 0.051 -> 0.0004, DSSIM 0.18 -> 0.001 (report: <asset_dir>/refit_report.json).
+asset_dir: ../../../assets/real_objects/static_bg_dual_cam0_cam2_20261123_153949_rigcal
+ply: point_cloud/iteration_refit_3000/point_cloud.ply
+cameras_json: cameras.json            # capture cameras at their rig-calibrated poses
+#
+# Placement in an episode's world: T_world_bg = T_world_rigcam(anchor) @ inv(T_bg_cam(anchor)).
+# After re-calibration both mapped cameras give the same placement (identity for the 2026-10-21
+# rig, the operator base registration G for the final_* rig); the other one is the check.
+anchor: cam_001
+# Rig whose cameras were moved (anchor no longer the same physical placement): fall back to
+# identity (both frames are robot base_link, each through its own calibration) and flag it.
+# fridge_plastic_20261016 differs by ~210 mm / 28 deg (cameras re-mounted).
+moved_camera_threshold: {translation_m: 0.05, rotation_deg: 2.0}

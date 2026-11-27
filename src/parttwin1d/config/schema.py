@@ -26,6 +26,21 @@ class LinkBinding:
     T_link_ply: np.ndarray
 
 
+BACKGROUND_LINK = "__background__"  # renderer pseudo-link name of the static background layer
+
+
+@dataclass(frozen=True)
+class BackgroundSettings:
+    """Static Gaussian background (e.g. the empty room), fixed in the simulator world.
+
+    T_world_ply = T_{W<-P}. No collision, no articulation: appearance only.
+    """
+
+    ply: Path
+    T_world_ply: np.ndarray
+    notes: str = ""
+
+
 @dataclass(frozen=True)
 class CameraSpec:
     """A calibrated real camera: exact K, OpenCV optical T_world_camera (c2w)."""
@@ -106,6 +121,7 @@ class ObjectConfig:
     viewer: ViewerSettings = ViewerSettings()
     sim: SimSettings = SimSettings()
     robot: RobotSettings | None = None
+    background: BackgroundSettings | None = None
 
     def link_binding(self, link: str) -> LinkBinding:
         for b in self.links:
@@ -130,8 +146,9 @@ class ObjectConfig:
 # Allowed keys (unknown keys are rejected to catch typos such as "T_link_ply ").
 TOP_LEVEL_KEYS = {
     "schema_version", "object_name", "urdf", "fixed_base", "T_world_root",
-    "links", "cameras", "initial_q", "render", "viewer", "sim", "robot", "notes",
+    "links", "cameras", "initial_q", "render", "viewer", "sim", "robot", "background", "notes",
 }
+BACKGROUND_KEYS = {"ply", "T_world_ply", "notes"}
 ROBOT_KEYS = {"uid", "T_world_base", "control_mode", "initial_qpos", "notes"}
 LINK_KEYS = {"ply", "T_link_ply", "notes"}
 CAMERA_KEYS = {"name", "width", "height", "K", "T_world_camera", "distortion", "notes"}

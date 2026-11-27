@@ -131,6 +131,10 @@ def _env_class():
             loader = self.scene.create_urdf_loader()
             loader.fix_root_link = bool(cfg.fixed_base)
             loader.name = "parttwin_object"
+            # The moving part vs its own body is modelled by the joint stops, not by collision: the
+            # estimated boxes of a closed lid / drawer / handle overlap the body's walls, and with
+            # self-collision PhysX ejects the part at the first step. Robot <-> object contact is unaffected.
+            loader.disable_self_collisions = True
             parsed = loader.parse(str(cfg.urdf))
             builders = parsed["articulation_builders"]
             if len(builders) != 1 or parsed["actor_builders"]:
@@ -147,17 +151,46 @@ def _env_class():
             T = cfg.T_world_root
             builder.initial_pose = sapien.Pose(p=T[:3, 3].tolist(), q=quat_from_matrix(T[:3, :3]).tolist())
             self.twin = builder.build(name="parttwin_object", fix_root_link=cfg.fixed_base)
-            # Passive joint dynamics stay as SAPIEN's URDF loader set them:
-            # drive stiffness 0, drive damping = URDF <dynamics damping> (viscous).
-            # The PD drive is only engaged by ArticulationDriver in dynamics mode.
+            # Passive joint dynamics (the "free" drive, restored by ArticulationDriver
+            # after PD use):
+            # * URDF <dynamics damping> c only: SAPIEN's loader drive, stiffness 0,
+            #   damping c (viscous, as before).
+            # * URDF <dynamics friction> F > 0 (Coulomb torque / force): a velocity
+            #   drive to 0 with damping COULOMB_STICK_DAMPING capped at F — the PhysX
+            #   solver integrates it implicitly, so the joint sticks while the load is
+            #   below F and slides against a constant F above it. The viscous c is then
+            #   moved to PhysX damping of the child link (lambda = c / I_axis, angular
+            #   and linear: exact for a link hinged to a fixed parent).
             # PhysX extras are made explicit instead of PhysX's silent 0.05 defaults.
             s = cfg.sim
+            lin = {link.name: s.link_linear_damping for link in self.twin.links}
+            ang = dict(lin) if s.link_linear_damping == s.link_angular_damping else \
+                {link.name: s.link_angular_damping for link in self.twin.links}
+            self.coulomb_joints = {}
+            from ..assets.urdf import parse_urdf
+
+            udef = parse_urdf(cfg.urdf)
             for j in self.twin.get_active_joints():
                 j.set_friction(s.joint_friction)
+                uj = udef.joints[j.name]
+                if uj.friction > 0:
+                    # velocity target: PhysX default 0 (setting it here fails before GPU init)
+                    j.set_drive_properties(0.0, COULOMB_STICK_DAMPING, float(uj.friction))
+                    child = self.twin.links_map[uj.child]
+                    lam = 0.0
+                    if uj.damping > 0:
+                        lam = uj.damping / _inertia_about_joint_axis(j, child)
+                        lin[child.name] += lam
+                        ang[child.name] += lam
+                    self.coulomb_joints[j.name] = {"friction": float(uj.friction), "viscous": float(uj.damping),
+                                                   "child_link_damping_per_s": lam}
             for link in self.twin.links:
                 for obj in link._objs:
-                    obj.linear_damping = s.link_linear_damping
-                    obj.angular_damping = s.link_angular_damping
+                    obj.linear_damping = lin[link.name]
+                    obj.angular_damping = ang[link.name]
+                    # residual overlap of estimated collision boxes (e.g. a tool resting on a part at t=0)
+                    # is resolved gently instead of by an impulsive ejection
+                    obj.max_depenetration_velocity = MAX_DEPENETRATION_VELOCITY
 
         def _initialize_episode(self, env_idx, options):
             robot = self._twin_config.robot
@@ -223,6 +256,37 @@ def add_collision_proxy_visuals(articulation_builder) -> int:
                 continue
             n += 1
     return n
+
+
+# Damping of the force-limited velocity drive that models URDF Coulomb friction:
+# below F / COULOMB_STICK_DAMPING (2 mrad/s at F = 0.2 N·m) the joint is held, above
+# it the drive saturates at the friction torque F.
+COULOMB_STICK_DAMPING = 100.0
+MAX_DEPENETRATION_VELOCITY = 0.1  # m/s, twin links
+
+
+def _inertia_about_joint_axis(joint, child) -> float:
+    """Moment of inertia of ``child`` about ``joint``'s axis (kg·m², SAPIEN: joint x-axis)."""
+    lk = child._objs[0]
+    jp = joint._objs[0].get_pose_in_child()
+    R_j = _rot(jp.q)
+    axis = R_j[:, 0]
+    cm = lk.cmass_local_pose
+    R_c = _rot(cm.q)
+    I_com = R_c @ np.diag(np.asarray(lk.inertia, np.float64)) @ R_c.T
+    r = np.asarray(cm.p, np.float64) - np.asarray(jp.p, np.float64)
+    I = I_com + float(lk.mass) * (r @ r * np.eye(3) - np.outer(r, r))
+    val = float(axis @ I @ axis)
+    if not val > 0:
+        raise ValueError(f"{joint.name}: non-positive inertia about the joint axis ({val})")
+    return val
+
+
+def _rot(q_wxyz) -> np.ndarray:
+    w, x, y, z = (float(v) for v in q_wxyz)
+    return np.array([[1 - 2 * (y * y + z * z), 2 * (x * y - w * z), 2 * (x * z + w * y)],
+                     [2 * (x * y + w * z), 1 - 2 * (x * x + z * z), 2 * (y * z - w * x)],
+                     [2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y)]])
 
 
 def sapien_pose_from_c2w(T_cv):

@@ -6,12 +6,16 @@
 #   registration      OPERATOR_APPLIED_ROBOT_REGISTRATION_UNVERIFIED, independently validated: False
 #   measurements      /media/samuelemara/Extreme SSD/Samuele/Backup_09_10_26/Sapien/output/real_robot_measurements/final_red_fridge_episode_000000/measurements.npz  sha256 de2d503351562cb2e2a47ad429a9ecf25dbcd8ea0a49e2db190aa899324a09a7
 #   tool              pointed_tip: T_ee_tcp z = 0.1876174 m (robot_tool.json)
-# The object is a STAND-IN (hinged-box fixture) — not the recorded object.
+#   object            STAND-IN (hinged-box fixture placed on the fridge) - not the recorded object
+#   background        /home/samuelemara/PArtTwin1D/assets/real_objects/static_bg_dual_cam0_cam2_20261123_153949_rigcal/point_cloud/iteration_refit_3000/point_cloud.ply
+#                     spec /home/samuelemara/PArtTwin1D/configs/real/backgrounds/static_bg_dual_cam0_cam2_20261123_153949.yaml
+#                     camera map (capture -> rig) {'cam_000': 'cam_001', 'cam_002': 'cam_002'}, anchor rig cam_001
+#                     placement camera_anchor: t [-19.6, -23.0, 37.9] mm, rot 3.617 deg; cam_002 pose relative to the anchor differs from the capture's by 0.0 mm / 0.00 deg
 schema_version: 1
 object_name: real_rig_final_red_fridge_episode_000000
 notes: >-
   Real Doosan M0609 + pointed_tip and the real 3-camera rig of final_red_fridge_episode_000000. Camera
-  registration status OPERATOR_APPLIED_ROBOT_REGISTRATION_UNVERIFIED. Object = hinged-box stand-in.
+  registration status OPERATOR_APPLIED_ROBOT_REGISTRATION_UNVERIFIED. Object: STAND-IN (hinged-box fixture placed on the fridge) - not the recorded object.
 urdf: ../../examples/hinged_box/model.urdf
 fixed_base: true
 T_world_root:
@@ -36,6 +40,14 @@ links:
       - [0.0, 0.0, 0.0, 1.0]
 initial_q:
   door_hinge: 0.0
+background:
+  ply: ../../assets/real_objects/static_bg_dual_cam0_cam2_20261123_153949_rigcal/point_cloud/iteration_refit_3000/point_cloud.ply
+  notes: static room splats, placement camera_anchor (anchor cam_001 = capture cam_000)
+  T_world_ply:
+    - [0.998011205407, 0.062646019408, -0.007007862323, -0.019576987709]
+    - [-0.062661959704, 0.998032644166, -0.002078457212, -0.023038888235]
+    - [0.006863868294, 0.002513449974, 0.999973284584, 0.037931196157]
+    - [0.0, 0.0, 0.0, 1.0]
 robot:
   uid: doosan_m0609_pointed_tip
   notes: IK (pinocchio, FK-checked 0.0001 mm / 0.00005 deg) of the first recorded EE pose

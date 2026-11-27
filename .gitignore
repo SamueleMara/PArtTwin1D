@@ -20,3 +20,15 @@ legacy/experiments/quarantine/*
 !legacy/experiments/quarantine/SHA256SUMS
 
 *.mp4
+
+# Generated object models / results (code only in git): keep the generators and the dynamics table
+examples/real/**
+!examples/real/*/
+!examples/real/dynamics.yaml
+!examples/real/*/make_model.py
+*.usd
+*.zip
+sapien_screenshot_*.png
+configs/real/*_grounding.json
+configs/real/*.before_*.yaml
+docs/red_fridge_background_grounding.*

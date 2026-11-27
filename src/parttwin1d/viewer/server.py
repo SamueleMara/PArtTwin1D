@@ -152,7 +152,7 @@ class GuiApp:
         return f"http://{'127.0.0.1' if host in ('0.0.0.0', '') else host}:{self.port}"
 
     def _scene_bounds(self):
-        m = self.renderer.world_means()
+        m = self.renderer.world_means(include_static=False)
         return (m.min(0).values.detach().cpu().numpy().astype(np.float64),
                 m.max(0).values.detach().cpu().numpy().astype(np.float64))
 

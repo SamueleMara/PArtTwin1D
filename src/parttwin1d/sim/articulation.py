@@ -14,9 +14,10 @@
                  into the URDF limits.
 
                Drive properties are switched at runtime (works on physx_cpu and
-               physx_cuda). URDF Coulomb <dynamics friction> is NOT modelled
-               (PhysX has no equivalent); PhysX's own joint friction coefficient
-               and link damping are explicit config values (default 0).
+               physx_cuda). URDF Coulomb <dynamics friction> F (N·m / N) is a
+               velocity drive to 0 capped at F (stick below F, constant F when
+               sliding; see sim.env); PhysX's own joint friction coefficient and
+               link damping are explicit config values (default 0).
 """
 from __future__ import annotations
 
@@ -70,8 +71,12 @@ class ArticulationDriver:
             self.joints.append(JointInfo(i, j.name, uj.type, uj.unit, float(lim[i, 0]), float(lim[i, 1]),
                                          uj.child, uj.axis.copy()))
         self.joint_index = {j.name: j.index for j in self.joints}
-        # passive URDF damping as installed by SAPIEN's URDF loader
-        self.passive_damping = [float(j.damping.reshape(-1)[0]) for j in self._active]
+        # viscous URDF damping (the PD mode adds the configured drive on top of it)
+        self.passive_damping = [float(self.urdf.joints[j.name].damping) for j in self._active]
+        # the passive ("free") drive as installed by the env: SAPIEN's URDF drive, or the
+        # force-limited velocity drive that models URDF Coulomb friction
+        self._free_drive = [(float(j.stiffness.reshape(-1)[0]), float(j.damping.reshape(-1)[0]),
+                             float(j.force_limit.reshape(-1)[0])) for j in self._active]
         self.drive_mode = "free"
         self.last_clamp_note = ""
         # optional ManiSkill robot agent in the same PhysX scene
@@ -173,17 +178,17 @@ class ArticulationDriver:
             self.env.scene.px.gpu_apply_articulation_target_position()
 
     def set_drive_mode(self, mode: str) -> None:
-        """'free': stiffness 0, URDF damping. 'pd': configured PD on top of URDF damping."""
+        """'free': the passive drive (URDF damping / Coulomb friction). 'pd': configured PD on top of URDF damping."""
         if mode == self.drive_mode:
             return
         if mode not in ("free", "pd"):
             raise ValueError(f"drive mode must be 'free' or 'pd', got {mode!r}")
         sim = self.cfg.sim
-        for c, j in zip(self.passive_damping, self._active):
+        for c, free, j in zip(self.passive_damping, self._free_drive, self._active):
             if mode == "pd":
                 j.set_drive_properties(sim.drive_stiffness, c + sim.drive_damping, sim.drive_force_limit)
             else:
-                j.set_drive_properties(0.0, c, 3.4e38)
+                j.set_drive_properties(*free)
         self.drive_mode = mode
 
     def step_dynamics(self, n_control_steps: int = 1, *, drive_target=None, joint_force=None) -> None:

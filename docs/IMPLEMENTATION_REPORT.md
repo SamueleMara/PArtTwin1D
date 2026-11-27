@@ -430,3 +430,124 @@ PLY is now the four frame posts only; `generate_fixture.py` regenerated both PLY
 noise changes because the RNG stream is shared). Sections above that mention the triad and the
 385-Gaussian base describe the earlier fixture.
 
+### Addendum 10 — real red fridge with estimated physics + URDF Coulomb friction
+
+* Asset: RigEuler3DGS Phase-5 sim asset of `final_red_fridge_episode_000000` (static 38 096 +
+  moving 43 780 Gaussians, SH 3), status `BLOCKED_MISSING_PHYSICS` (no URDF, registration absent).
+  Its capture world is the robot `base_link` (splats coincide with the object-mask depth of the 3
+  calibrated cameras; renders overlay the real RGB), so T_world_root = identity.
+* Trajectory index: `joint_trajectory.csv` `original_frame` = RGB-D output frame (25 Hz), i.e.
+  robot sample = 2 x frame (checked against the real image timeline: door closes in frames 110-180).
+* `examples/real/red_fridge_ep0/make_model.py` -> `model.urdf`, `physics.yaml` (provenance of every
+  number). Bounding boxes were wrong twice: static.ply contains the room's corner wall and the door
+  has stray Gaussians inside the cabinet; an axis-aligned 14 cm door box jammed the tool (90 N contact,
+  door dragged open on retraction). Now: door = PCA slab (0.065 x 0.275 x 0.487 m, 17.6 deg inside its
+  link frame), cabinet = hollow box aligned with the closed door, depth < 0.40 m (room wall excluded).
+* Estimated (not measured): door 1 kg, hinge Coulomb friction 0.2 N·m (> max gravity torque 0.10 N·m
+  about the 5.6 deg-tilted axis; the real door holds its angle), viscous 0.02 N·m·s/rad, stops
+  [-1.086, 0.833] rad (closed = reconstruction plateau, open = 110 deg).
+* Simulator change: URDF `<dynamics friction>` F > 0 is now Coulomb friction: a velocity drive to 0
+  (damping 100) capped at F, integrated implicitly by PhysX (sticks below F); viscous URDF damping
+  moves to the child link's PhysX damping (lambda = c / I_axis). ArticulationDriver restores this
+  passive drive after PD use. The hinged-box fixture's never-simulated `friction="0.01"` was set to 0
+  so its analytic viscous tests keep their meaning.
+* `parttwin1d.sim.replay`: recorded EE poses -> IK -> pd_joint_pos at 50 Hz, object free. Red fridge:
+  door angle mean |error| 0.014 rad, max 0.077 rad vs the reconstruction, end 0.833 vs 0.835, stays shut
+  for 2 s after the robot retracts; robot tracking error <= 0.022 rad.
+* `parttwin import-real --object-urdf --object-asset` builds the config for a real asset.
+* Tests: integration 54 (+3: Coulomb stick/slide on the fixture, red fridge replay); GUI 16 (+2:
+  red fridge from each real camera, released door held by friction in the GUI's physics mode).
+
+### Addendum 11 — static room background for every real dataset
+
+* Asset: 3DGS of one empty-room snapshot (307 136 Gaussians, SH 3) captured with two rig cameras,
+  frame base_link (`SINGLE_SNAPSHOT_RELATIVE_REFINEMENT_BASE_ANCHOR_UNVERIFIED`). Camera names differ
+  from the rigs: capture cam_000 = rig cam_001, capture cam_002 = rig cam_002 (`camera_map` in the
+  spec). Same physical cameras in every session except fridge_plastic: edge phase correlation of
+  real images 0-2 px, edge NCC 0.58-0.73 vs 0.26-0.31 for mismatched cameras.
+* Rigs (118 episodes with metadata): 7 x 2026-10-21 (calibration = the capture's cam_000 exactly),
+  110 x final_* (= G x 2026-10-21, G the operator base registration), fridge_plastic (re-mounted,
+  ~28 deg).
+* Calibration conflict: the capture refined cam_002 by 20.5 mm / 3.92 deg relative to cam_000; the
+  datasets keep the rig pose. Evidence for the rig pose: robot real-check in cam_002 |r| 1.1-1.2 cm
+  (rig) vs 2.5-4.5 cm (capture's refined pose). No rigid placement fits both views (geometric
+  reprojection least squares: anchored 0 / 38-44 px, best compromise 25 / 14.5 px). A photometric
+  6-DoF pose optimisation was tried and rejected (flat, biased loss on texture-poor walls: 98 mm /
+  13.8 deg drift).
+* Fix: `parttwin refit-background` (`assets/background_refit.py`): capture cameras re-posed onto the
+  mapped rig cameras (reference black_box_20261021_161154: cam_000 unchanged, cam_002 moved 20.5 mm /
+  3.92 deg), all Gaussian parameters fine-tuned 3000 it. on the capture's 2 images (L1 + SSIM +
+  0.05 metric depth, no densification; 98 s): cam_002 L1 0.051 -> 0.0004, DSSIM 0.18 -> 0.001;
+  cam_002 depth residual 18 mm (= the 17 mm session-to-session depth disagreement of that camera).
+* Placement (`assets/background.py`): T_world_bg = T_world_rigcam(cam_001) @ inv(T_bg_cam(cam_000));
+  both cameras now agree exactly (0.00 mm / 0.000 deg) for all 117 regular episodes; fridge_plastic
+  is detected (327 mm / 27 deg) and falls back to identity with a warning.
+* Result vs real frame-0 images (static scene, object masked): shift 0-2 px and edge NCC 0.56-0.71
+  in cam_001 and cam_002 for final_* and 2026-10-21 episodes (one 16 px phase-correlation outlier,
+  matchbox cam_002) - the same range as two real images of the same camera.
+* Wiring: config `background: {ply, T_world_ply}`; renderer pseudo-link `__background__` (static,
+  same single rasterization call, excluded from camera framing, `set_link_visible`); ManiSkill GUI
+  and web viewer toggles; `import-real --background` (default on).
+* Tests: unit 82 (+3 placement), integration 58 (+4: static layer, alignment in cam_001/cam_002,
+  both cameras agree), ManiSkill GUI 17 (+1 toggle), web 12.
+
+### Addendum 12 — background grounded on the object (vertical offset)
+
+* Symptom: in the red fridge scene the camera-aligned background table cut through the fridge's
+  lower body (fridge sinking into the table).
+* Heights at the fridge (world = base_link): background table +2.8..+5.4 mm (RANSAC, 0.6-0.7 deg
+  tilt); real table from the episode's depth ~-40 mm; fridge splats / collision bottom -70.3 mm.
+  Renders at table height (dz 0 / -40 / -76 mm) show the fridge's red bottom rim fully only at -76 mm,
+  i.e. the lowest fridge splats are its base, not a reflection.
+* `assets/background.py`: `object_support_point` (centre of the lowest face of the root link's box
+  collisions), `table_height` (horizontal-plane RANSAC on the background near a point),
+  `ground_on_object` (vertical shift). `import-real` applies it when a real object URDF is given.
+  Red fridge: dz -75.8 mm, residual 0.00 mm (test: < 2 mm).
+* Rejected alternative: scaling the background about a camera centre (keeps that view aligned)
+  would need s = 1.11-1.18, far beyond the ~4 % session-to-session depth disagreement.
+* Cost: the fridge and room reconstructions disagree by ~7 cm in depth; grounding fixes contact
+  but the room no longer matches the real images (edge NCC 0.06, cam_001 34 px). Camera-aligned
+  placement remains available (`--no-ground-background`, and the stand-in config).
+* Fixed on the way: cabinet wall names in make_model.py were swapped (top/bottom) because the
+  asset's hinge axis points down; geometry unchanged.
+* Tests: unit 83 (+1), integration 59 (+1 grounding), ManiSkill GUI red fridge 3.
+
+### Addendum 13 — robot in the calibrated-camera exports
+
+* The ManiSkill GUI window always showed the robot (SAPIEN meshes composited with the splats), but
+  the "Export" snapshot's calibrated-camera images (`cam_XXX_rgb/depth/linkid`) came from gsplat
+  only, so the robot was missing there.
+* `rendering/robot_layer.py`: the robot is rendered by SAPIEN from the env's sensor camera of the
+  same name (exact K and pose), restricted to robot links by per-link segmentation, and merged
+  per pixel by depth (`composite_robot`): RGB, alpha, depth and link id (label `robot`). Export
+  metadata records `"robot": "SAPIEN sensor camera, depth-composited"`.
+* Test: GUI export with the arm at the recorded pose of RGB-D frame 192: robot pixels in cam_001 /
+  cam_002 above 20 000 / 10 000 (real-check measured 42 197 / 26 637), depth finite on all of them.
+
+### Addendum 14 — the other real objects
+
+* Assets (RigEuler3DGS, episode 0 each): black_box (revolute lid), light_blue_box (prismatic drawer),
+  matchbox (tray; reconstructed as a far-pivot revolute), orange_suitecase (telescopic handle; far-pivot
+  revolute), red_fridge. All BLOCKED_MISSING_PHYSICS. wooden_box has no exported asset.
+* `assets/object_model.py` + `parttwin build-object`: kinematics unchanged; static splats restricted
+  to the voxel-connected cluster touching the part (room walls dropped); body = hollow gravity-aligned
+  box, open face = the one the closed part covers (lid/door) or leaves through (part inside the body:
+  drawer/tray/handle); closed stop = observed end nearest the body (checked against the first/last
+  real frames for every object); mass 120 kg/m^3 x part box; friction > 1.3 x gravity load only if
+  the part rests away from its stop before the robot touches it (suitcase handle: 0.167 N·m).
+* Contact from the robot data: (1) free-space carving - no recorded tool-tip position may lie inside
+  the part box (black box: shrunk 48 mm on two faces); (2) a 3x3x2 cm contact pad at the observed
+  contact point (median tip position in the part frame while it moves), thin side along the part's
+  motion there. Box growth towards the tip was tried first and rejected (it grew the drawer's
+  bottom face, which cannot push it along the rail).
+* Simulator changes: twin self-collision disabled (part vs body is the joint stops' job), twin links'
+  max depenetration velocity 0.1 m/s (no ejection on a tool resting against a part at t=0), object
+  initial q = first trajectory frame (was the asset anchor q=0: the black-box lid started open).
+  Background grounding is now opt-in (`--ground-background`, used for the fridge only).
+* Replay (recorded robot motion, part free): mean |err| fridge 0.014 rad, drawer 0.010 m, matchbox
+  0.024 rad, suitcase 0.020 rad; robot tracking <= 0.026 rad. Black box: the tool tip drifts 59 mm in
+  the lid frame while the lid moves, i.e. the reconstructed hinge does not explain the tool path;
+  flagged, no pad, the lid is not opened in simulation.
+* Tests: integration +5 (`test_real_objects.py`), all suites green (unit 83, integration 64,
+  GUI 30).
+
