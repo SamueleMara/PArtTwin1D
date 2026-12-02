@@ -135,8 +135,14 @@ def asset_manifest(task: dict, asset_root, dr_cfgs: dict | None = None, publicat
             pub.append(f"{name}: publication_ready false (no identification confidence region / independent broad prior)")
     from ..rendering.cropped_camera import CropSpec
 
-    crop = CropSpec.from_task(task)
-    cam = next(c for c in twin.cameras if c.name == crop.camera)
+    crops = CropSpec.views_from_task(task)
+    crop = crops[0]
+
+    def _cam_json(cr):
+        c = next(x for x in twin.cameras if x.name == cr.camera)
+        return {"name": c.name, "calibrated_resolution": [c.width, c.height], "K": np.asarray(c.K).tolist(),
+                "T_world_camera": np.asarray(c.T_world_camera).tolist(), "crop": cr.to_json(),
+                "K_crop": cr.K_crop(c.K).tolist()}
     manifest = {
         "asset_id": status.get("schema", "?") + ":" + Path(root).parent.name + "/" + Path(root).name,
         "asset_root": str(root), "files": files,
@@ -156,9 +162,8 @@ def asset_manifest(task: dict, asset_root, dr_cfgs: dict | None = None, publicat
             "collision": {"status": "assumed OBBs (examples/real/red_fridge_estimated/make_model.py)"},
             "labels": labels, "fit": {"method": est.get("method"), "rmse_over_sigma": est.get("physx_rmse_over_sigma")},
         },
-        "camera": {"name": cam.name, "calibrated_resolution": [cam.width, cam.height], "K": np.asarray(cam.K).tolist(),
-                   "T_world_camera": np.asarray(cam.T_world_camera).tolist(), "crop": crop.to_json(),
-                   "K_crop": crop.K_crop(cam.K).tolist()},
+        "camera": _cam_json(crop),
+        "policy_cameras": [_cam_json(cr) for cr in crops],
         "robot": {"uid": twin.robot.uid, "initial_qpos": list(twin.robot.initial_qpos),
                   "tcp_offset_m": 0.1876174, "tool": "pointed penholder (STL collision, convex hull in PhysX)"},
         "frames": "world = robot base_link = fridge static_link (identity root and base poses)",

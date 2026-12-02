@@ -30,9 +30,19 @@ class CropSpec:
 
     @classmethod
     def from_task(cls, task: dict) -> "CropSpec":
+        """The primary view (``observation.camera`` / ``roi_xywh``)."""
+        return cls.views_from_task(task)[0]
+
+    @classmethod
+    def views_from_task(cls, task: dict) -> list["CropSpec"]:
+        """All policy views in order: the primary one, then ``observation.extra_views`` (same output size)."""
         o = task["observation"]
-        u0, v0, w, h = (float(v) for v in o["roi_xywh"])
-        return cls(o["camera"], u0, v0, w, h, int(o["size"]), int(o["size"]))
+        views = [{"camera": o["camera"], "roi_xywh": o["roi_xywh"]}] + list(o.get("extra_views", []))
+        out = []
+        for v in views:
+            u0, v0, w, h = (float(x) for x in v["roi_xywh"])
+            out.append(cls(v["camera"], u0, v0, w, h, int(o["size"]), int(o["size"])))
+        return out
 
     @property
     def A(self) -> np.ndarray:
@@ -51,6 +61,8 @@ class CropSpec:
         from .cameras import RenderCamera
 
         self.check_inside(spec.width, spec.height)
+        if spec.name != self.camera:
+            raise ValueError(f"crop of {self.camera} applied to camera {spec.name}")
         return RenderCamera(f"{spec.name}_roi", self.W, self.H, self.K_crop(spec.K), spec.T_world_camera, "calibrated")
 
     def to_json(self) -> dict:

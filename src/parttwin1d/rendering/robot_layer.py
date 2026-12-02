@@ -89,12 +89,17 @@ class BatchedRobotLayer:
         self.ids = ids
         self.link_names = [l.name for l in links]
 
-    def capture(self) -> dict:
-        """rgb [B,H,W,3] uint8, depth [B,H,W] float m (0 = no hit), mask [B,H,W] bool."""
+    def capture(self, update_render: bool = True) -> dict:
+        """rgb [B,H,W,3] uint8, depth [B,H,W] float m (0 = no hit), mask [B,H,W] bool.
+
+        ``update_render=False`` reuses the scene render state of a capture made earlier in the same step
+        (several policy views of one simulation state).
+        """
         import torch
 
         e = self.env
-        e.scene.update_render(update_sensors=True, update_human_render_cameras=False)
+        if update_render:
+            e.scene.update_render(update_sensors=True, update_human_render_cameras=False)
         cam = e.scene.sensors[self.uid]
         cam.capture()
         obs = cam.get_obs(rgb=True, depth=True, position=False, segmentation=True)

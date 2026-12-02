@@ -63,18 +63,23 @@ class FridgeVecEnv:
             raise ValueError("physx_cpu is the single-env diagnostic mode (num_envs = 1)")
         self.physics = list(physics_samples)
         self.env = make_task_env(self.bundle, self.physics, num_envs=self.B, sim_backend=backend, visual=visual)
-        self.crop = CropSpec.from_task(self.task)
-        self.renderer = None
+        self.crops = CropSpec.views_from_task(self.task)
+        self.crop = self.crops[0]
+        self.views = len(self.crops)
+        self.renderers = []
         if visual:
-            cam = self.crop.render_camera(next(x for x in self.twin.cameras if x.name == self.crop.camera))
-            self.renderer = BatchedGaussianRenderer(self.twin, cam, moving_link=self.task["moving_link"],
-                                                    device=device, chunk=render_chunk)
+            for cr in self.crops:
+                cam = cr.render_camera(next(x for x in self.twin.cameras if x.name == cr.camera))
+                self.renderers.append(BatchedGaussianRenderer(self.twin, cam, moving_link=self.task["moving_link"],
+                                                              device=device, chunk=render_chunk))
+        self.renderer = self.renderers[0] if self.renderers else None
         self.tracker = SuccessTracker(self.B, self.der["hold_steps"], self.task["success"]["q_tol_rad"],
                                       self.task["success"]["qvel_tol_rad_s"], self.device)
         self.horizon = self.der["horizon_steps"]
         self.repeat = self.der["action_repeat"]
         S, H, W = self.task["observation"]["frame_stack"], self.crop.H, self.crop.W
-        self.frames = torch.zeros(self.B, S, H, W, 3, dtype=torch.uint8, device=self.device)
+        # [B, S, H, W, 3V]: per frame the views side by side in the channel dim (view-major within a frame)
+        self.frames = torch.zeros(self.B, S, H, W, 3 * self.views, dtype=torch.uint8, device=self.device)
         z = lambda *s, dt=torch.float32: torch.zeros(*s, dtype=dt, device=self.device)  # noqa: E731
         self.prev_action = z(self.B, 3)
         self.elapsed = z(self.B, dt=torch.long)
@@ -94,7 +99,11 @@ class FridgeVecEnv:
         self.robot = e.agent.robot
         self.door = e.twin
         self.moving = e.twin.links_map[self.task["moving_link"]]
-        self.robot_layer = BatchedRobotLayer(e, "policy_cam") if self.visual else None
+        from ..tasks.close_fridge import policy_sensor_uid
+
+        self.robot_layers = [BatchedRobotLayer(e, policy_sensor_uid(i)) for i in range(self.views)] if self.visual \
+            else []
+        self.robot_layer = self.robot_layers[0] if self.robot_layers else None
 
     def physics_tensor(self):
         import torch
@@ -125,8 +134,9 @@ class FridgeVecEnv:
         return e, pot, closed, dist
 
     def actor_obs(self, st):
-        B, S, H, W, _ = self.frames.shape
-        rgb = self.frames.permute(0, 2, 3, 1, 4).reshape(B, H, W, S * 3) if self.visual else None
+        B, S, H, W, C = self.frames.shape
+        # [B,H,W,S*3V]: channel = s * 3V + v * 3 + rgb, oldest frame first
+        rgb = self.frames.permute(0, 2, 3, 1, 4).reshape(B, H, W, S * C) if self.visual else None
         return {"rgb": rgb, "proprio": O.proprio(st["robot_q"].float(), st["robot_qd"].float(), st["tcp_T"].float(),
                                                    self.prev_action)}
 
@@ -149,7 +159,7 @@ class FridgeVecEnv:
 
     # ------------------------------------------------------------------ rendering
     def render(self) -> "object":
-        """uint8 [B,H,W,3] composite of the live state (3DGS + robot)."""
+        """uint8 [B,H,W,3V] composite of the live state (3DGS + robot), views concatenated along channels."""
         import torch
 
         from ..rendering.batched_renderer import pose_to_matrix
@@ -157,9 +167,11 @@ class FridgeVecEnv:
 
         t0 = time.perf_counter()
         T = pose_to_matrix(self.moving.pose.raw_pose)
-        gs = self.renderer.render(T)
-        rob = self.robot_layer.capture()
-        img, _ = composite_batched(gs, rob)
+        imgs = []
+        for i, (renderer, layer) in enumerate(zip(self.renderers, self.robot_layers)):
+            img, _ = composite_batched(renderer.render(T), layer.capture(update_render=i == 0))
+            imgs.append(img)
+        img = imgs[0] if len(imgs) == 1 else torch.cat(imgs, -1)
         if self.device.type == "cuda":
             torch.cuda.synchronize(self.device)
         self.timing["render_ms"] += (time.perf_counter() - t0) * 1e3

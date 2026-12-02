@@ -3,6 +3,8 @@
 Actor (deployable; the same quantities exist on the real robot):
     rgb      [B, 84, 84, 9] uint8   three policy-rate RGB frames of the fixed ROI, OLDEST first
                                      (channels 0-2 = t-2, 3-5 = t-1, 6-8 = t); /255 once at network entry
+             [B, 84, 84, 9V]        with V policy views (observation.extra_views): per frame the V views in
+                                     order, channel = s*3V + v*3 + c
     proprio  [B, 22] float32         PROPRIO_FIELDS below, fixed affine normalization (no running stats)
 
 Critic (training only, privileged simulated state): CRITIC_FIELDS = proprio + door / physics / contact /
@@ -62,10 +64,16 @@ def proprio(robot_q, robot_qd, tcp_T, prev_action):
     return out.to(torch.float32)
 
 
-def preprocessing_json(crop, frame_stack: int, policy_freq: float, max_step_m: float, R_tcp) -> dict:
+def preprocessing_json(crops, frame_stack: int, policy_freq: float, max_step_m: float, R_tcp) -> dict:
+    crops = crops if isinstance(crops, (list, tuple)) else [crops]
+    V = len(crops)
     return {
-        "rgb": {"layout": "[B, H, W, 3*frame_stack] uint8, oldest frame first", "frame_stack": frame_stack,
-                "normalize": "x / 255 at network entry (inside the exported actor)", "crop": crop.to_json(),
+        "rgb": {"layout": ("[B, H, W, 3*frame_stack] uint8, oldest frame first" if V == 1 else
+                           f"[B, H, W, 3*frame_stack*{V}] uint8, oldest frame first; within a frame the views in "
+                           "order (channel = s*3V + v*3 + c)"),
+                "frame_stack": frame_stack, "views": V, "cameras": [c.camera for c in crops],
+                "normalize": "x / 255 at network entry (inside the exported actor)", "crop": crops[0].to_json(),
+                "crops": [c.to_json() for c in crops],
                 "real_adapter": "parttwin1d.rendering.cropped_camera.crop_resize_real (calibrated 640x480 -> ROI)"},
         "proprio": {"fields": PROPRIO_FIELDS, "tcp_center": TCP_CENTER, "tcp_scale": TCP_SCALE,
                     "q_scale": "1/pi", "qd_scale": "1/pi", "quat": "wxyz, w >= 0",

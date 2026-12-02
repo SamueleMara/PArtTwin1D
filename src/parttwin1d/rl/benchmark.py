@@ -45,7 +45,7 @@ def bench_one(task, B: int, steps: int, chunk: int, rollout_steps: int, cache: s
     man, _ = load_or_build_manifest(task, cache)
     S = [PhysicsSample(f"b{i}", 0.3809262324852183, 0.038198055845726685, 0.0, 1.0) for i in range(B)]
     env = FridgeVecEnv(task, num_envs=B, seed=0, manifest=man, physics_samples=S, visual=True, render_chunk=chunk)
-    agent = AsymmetricAgent(O.CRITIC_DIM).cuda()
+    agent = AsymmetricAgent(O.CRITIC_DIM, views=env.views).cuda()
     ao, co = env.reset()
     for _ in range(3):
         raw, _, _ = agent.act(ao, co)
@@ -68,7 +68,8 @@ def bench_one(task, B: int, steps: int, chunk: int, rollout_steps: int, cache: s
     # robot-layer share of the render time
     tr = time.perf_counter()
     for _ in range(3):
-        env.robot_layer.capture()
+        for i, layer in enumerate(env.robot_layers):
+            layer.capture(update_render=i == 0)
     torch.cuda.synchronize()
     robot_ms = (time.perf_counter() - tr) / 3 * 1e3
     # PPO update on a full-size buffer

@@ -1,0 +1,13 @@
+# Two-camera variant of red_fridge_task.yaml: identical task (merged from the base file), the actor sees
+# cam_001 AND cam_002. Use it for BOTH methods of a comparison (runs go to runs/red_fridge_two_cams/).
+# Only the keys below differ from the base; everything else (scene, control, reward, resets, ...) is inherited.
+extends: red_fridge_task.yaml
+
+observation:
+  # second fixed square ROI in the calibrated 640x480 cam_002 image: door sweep open reference..closed
+  # (u 240-466, v 96-480; the door bottom leaves the image at v 480) and the demonstration TCP path
+  # (u 323-602, v 197-217), shifted left to keep more of the fridge body (u 190-610); 420 = 5 x 84 -> exact
+  # block-mean real-image adapter
+  extra_views:
+    - camera: cam_002
+      roi_xywh: [190, 60, 420, 420]

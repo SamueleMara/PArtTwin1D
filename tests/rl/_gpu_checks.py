@@ -12,6 +12,7 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parents[2]
 TASK = str(ROOT / "configs" / "rl" / "red_fridge_task.yaml")
+TASK2 = str(ROOT / "configs" / "rl" / "red_fridge_task_two_cams.yaml")
 CACHE = str(ROOT / "runs" / "cache")
 J0, C0 = 0.3809262324852183, 0.038198055845726685
 
@@ -149,23 +150,39 @@ def check_render():
     return out
 
 
-def check_crop_projection():
+def check_crop_projection(task_path=TASK):
     """T09 (GPU part): one isotropic Gaussian (~2 px sigma, so the pixel-sampled centroid is unbiased) at a known
-    world point renders centred on its predicted crop pixel."""
+    world point renders centred on its predicted crop pixel (every policy view of ``task_path``)."""
+    from parttwin1d.rendering.cropped_camera import CropSpec
+    from parttwin1d.tasks.close_fridge import load_task_bundle
+
+    task, twin, _ = load_task_bundle(task_path)
+    errs, per_view = [], {}
+    for crop in CropSpec.views_from_task(task):
+        e = _crop_landmarks(twin, crop)
+        per_view[crop.camera] = e
+        errs += e
+    return {"centroid_err_px": errs, "per_view": per_view}
+
+
+def check_crop_projection_two_cams():
+    return check_crop_projection(TASK2)
+
+
+def _crop_landmarks(twin, crop):
     import torch
     from gsplat.rendering import rasterization
 
-    from parttwin1d.rendering.cropped_camera import CropSpec, project
-    from parttwin1d.tasks.close_fridge import load_task_bundle
+    from parttwin1d.rendering.cropped_camera import project
 
-    task, twin, _ = load_task_bundle(TASK)
-    crop = CropSpec.from_task(task)
     spec = next(c for c in twin.cameras if c.name == crop.camera)
     cam = crop.render_camera(spec)
     errs = []
     for P in ([-0.6, 0.3, 0.3], [-0.5, 0.2, 0.4], [-0.75, 0.35, 0.2]):
         uv_full = project(spec.K, spec.T_world_camera, np.array([P]))[0]
         uv_pred = (uv_full - [crop.u0, crop.v0]) * [crop.W / crop.w, crop.H / crop.h]
+        if not (5 < uv_pred[0] < crop.W - 5 and 5 < uv_pred[1] < crop.H - 5):
+            continue  # landmark outside this view's ROI
         dev = "cuda"
         out, alpha, _ = rasterization(
             means=torch.tensor([P], dtype=torch.float32, device=dev), quats=torch.tensor([[1.0, 0, 0, 0]], device=dev),
@@ -177,7 +194,7 @@ def check_crop_projection():
         ys, xs = torch.meshgrid(torch.arange(cam.height, device=dev), torch.arange(cam.width, device=dev), indexing="ij")
         c = torch.stack([(w * (xs + 0.5)).sum() / w.sum(), (w * (ys + 0.5)).sum() / w.sum()]).cpu().numpy()
         errs.append(float(np.linalg.norm(c - uv_pred)))
-    return {"centroid_err_px": errs}
+    return errs
 
 
 def check_task():
@@ -247,6 +264,42 @@ def check_obs():
            "rgb_range": [int(ao["rgb"].min()), int(ao["rgb"].max())],
            "chronological": bool(torch.equal(ao["rgb"][..., 6:9], newest) and torch.equal(ao["rgb"][..., 0:3], env.frames[:, 0])),
            "frames_change": bool((env.frames[:, 0] != env.frames[:, 2]).any())}
+    env.close()
+    return res
+
+
+def check_two_cams():
+    """Two policy views (cam_001 + cam_002): channel layout, per-view composites, robot in both views, and the
+    actor's view split returning exactly each view's frame stack."""
+    import torch
+
+    from parttwin1d.rendering.batched_renderer import pose_to_matrix
+    from parttwin1d.rendering.robot_layer import composite_batched
+    from parttwin1d.rl import observations as O
+    from parttwin1d.rl.networks import AsymmetricAgent
+    from parttwin1d.rl.vec_env import FridgeVecEnv
+
+    env = FridgeVecEnv(TASK2, num_envs=3, seed=2, manifest=_manifest(), physics_samples=_nominal(3), visual=True)
+    ao, co = env.reset(starts=np.array([0, 100, 200]))
+    for _ in range(3):
+        ao, co, *_ = env.step(torch.tensor([[0.3, 0.3, 0.0]] * 3, device="cuda"))
+    T = pose_to_matrix(env.moving.pose.raw_pose)
+    per_view = []
+    for i, (r, layer) in enumerate(zip(env.renderers, env.robot_layers)):
+        rob = layer.capture()
+        img, _ = composite_batched(r.render(T), rob)
+        per_view.append({"camera": env.crops[i].camera, "robot_pixels": rob["mask"].flatten(1).sum(1).tolist(),
+                         "newest_matches_render": bool(torch.equal(env.frames[:, -1, ..., 3 * i:3 * i + 3], img))})
+    agent = AsymmetricAgent(O.CRITIC_DIM, views=env.views).cuda()
+    split = agent.actor.split_views(ao["rgb"])
+    split_ok = all(torch.equal(split[v][..., 3 * s:3 * s + 3], env.frames[:, s, ..., 3 * v:3 * v + 3])
+                   for v in range(env.views) for s in range(env.frames.shape[1]))
+    with torch.no_grad():
+        mu = agent.actor_mean(ao, co)
+    res = {"views": env.views, "cameras": [c.camera for c in env.crops], "rgb_shape": list(ao["rgb"].shape),
+           "per_view": per_view, "split_ok": bool(split_ok), "action_shape": list(mu.shape),
+           "views_differ": bool((env.frames[..., 0:3] != env.frames[..., 3:6]).any()),
+           "finite": bool(torch.isfinite(mu).all())}
     env.close()
     return res
 

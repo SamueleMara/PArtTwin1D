@@ -301,6 +301,11 @@ def load_task_bundle(task_path):
     return task, twin, derived(task)
 
 
+def policy_sensor_uid(view: int) -> str:
+    """SAPIEN sensor uid of policy view ``view`` (0 = the primary camera, kept as ``policy_cam``)."""
+    return "policy_cam" if view == 0 else f"policy_cam_{view}"
+
+
 @functools.lru_cache(maxsize=1)
 def task_env_class():
     import sapien
@@ -328,10 +333,13 @@ def task_env_class():
             self._asset_inertial = None
             from ..rendering.cropped_camera import CropSpec
 
-            self.crop = CropSpec.from_task(self.task)
-            cam = next(c for c in twin.cameras if c.name == self.crop.camera)
-            self.crop.check_inside(cam.width, cam.height)
-            self._crop_cam = cam
+            self.crops = CropSpec.views_from_task(self.task)
+            self.crop = self.crops[0]
+            self._crop_cams = []
+            for cr in self.crops:
+                cam = next(c for c in twin.cameras if c.name == cr.camera)
+                cr.check_inside(cam.width, cam.height)
+                self._crop_cams.append(cam)
             kwargs.setdefault("reward_mode", "none")
             super().__init__(twin_config=twin, sensor_cameras=visual, **kwargs)
 
@@ -344,10 +352,9 @@ def task_env_class():
         def _default_sensor_configs(self):
             if not self._visual:
                 return []
-            c = self._crop_cam
-            return [CameraConfig(uid="policy_cam", pose=sapien_pose_from_c2w(c.T_world_camera), width=self.crop.W,
-                                 height=self.crop.H, intrinsic=self.crop.K_crop(c.K), near=0.01, far=20.0,
-                                 shader_pack="default")]
+            return [CameraConfig(uid=policy_sensor_uid(i), pose=sapien_pose_from_c2w(c.T_world_camera), width=cr.W,
+                                 height=cr.H, intrinsic=cr.K_crop(c.K), near=0.01, far=20.0, shader_pack="default")
+                    for i, (cr, c) in enumerate(zip(self.crops, self._crop_cams))]
 
         def _load_scene(self, options):
             super()._load_scene(options)

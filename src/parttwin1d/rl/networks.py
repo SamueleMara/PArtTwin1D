@@ -41,17 +41,34 @@ class NatureCNN(nn.Module):
 
 
 class VisualActor(nn.Module):
+    """``views`` cameras: rgb [B,H,W,S*3V] (channel = s*3V + v*3 + c, oldest frame first). One NatureCNN per view
+    (``encoder`` = view 0, ``extra_encoders`` = views 1..V-1; separate weights, the viewpoints differ), features
+    concatenated with the proprio branch. ``views = 1`` is the original single-camera actor (same parameters)."""
+
     def __init__(self, proprio_dim: int = 22, act_dim: int = 3, frame_stack: int = 3, image_size: int = 84,
-                 init_log_std: float = -0.5):
+                 init_log_std: float = -0.5, views: int = 1):
         super().__init__()
+        self.views, self.frame_stack = int(views), int(frame_stack)
         self.encoder = NatureCNN(3 * frame_stack, image_size)
+        if self.views > 1:
+            self.extra_encoders = nn.ModuleList(NatureCNN(3 * frame_stack, image_size) for _ in range(self.views - 1))
         self.proprio = nn.Sequential(layer_init(nn.Linear(proprio_dim, 64)), nn.ReLU())
-        self.head = nn.Sequential(layer_init(nn.Linear(256 + 64, 256)), nn.ReLU(), layer_init(nn.Linear(256, 256)),
-                                  nn.ReLU(), layer_init(nn.Linear(256, act_dim), std=0.01))
+        self.head = nn.Sequential(layer_init(nn.Linear(256 * self.views + 64, 256)), nn.ReLU(),
+                                  layer_init(nn.Linear(256, 256)), nn.ReLU(), layer_init(nn.Linear(256, act_dim), std=0.01))
         self.log_std = nn.Parameter(torch.full((act_dim,), float(init_log_std)))
 
+    def split_views(self, rgb):
+        """[B,H,W,S*3V] -> V tensors [B,H,W,S*3] (each oldest frame first)."""
+        if self.views == 1:
+            return [rgb]
+        B, H, W, _ = rgb.shape
+        x = rgb.reshape(B, H, W, self.frame_stack, self.views, 3)
+        return [x[:, :, :, :, v].reshape(B, H, W, self.frame_stack * 3) for v in range(self.views)]
+
     def forward(self, rgb, proprio):
-        return self.head(torch.cat([self.encoder(rgb), self.proprio(proprio)], -1))
+        encs = [self.encoder] + (list(self.extra_encoders) if self.views > 1 else [])
+        feats = [enc(x) for enc, x in zip(encs, self.split_views(rgb))]
+        return self.head(torch.cat(feats + [self.proprio(proprio)], -1))
 
 
 class StateActor(nn.Module):
@@ -79,11 +96,12 @@ class Critic(nn.Module):
 
 class AsymmetricAgent(nn.Module):
     def __init__(self, critic_dim: int, *, proprio_dim: int = 22, act_dim: int = 3, frame_stack: int = 3,
-                 image_size: int = 84, init_log_std: float = -0.5, state_debug: bool = False):
+                 image_size: int = 84, init_log_std: float = -0.5, state_debug: bool = False, views: int = 1):
         super().__init__()
         self.state_debug = state_debug
+        self.views = int(views)
         self.actor = StateActor(critic_dim, act_dim, init_log_std) if state_debug else \
-            VisualActor(proprio_dim, act_dim, frame_stack, image_size, init_log_std)
+            VisualActor(proprio_dim, act_dim, frame_stack, image_size, init_log_std, views)
         self.critic = Critic(critic_dim)
 
     def actor_mean(self, actor_obs, critic_obs=None):

@@ -215,7 +215,10 @@ def main(argv=None) -> int:
         raise SystemExit("asset preflight failed:\n  " + "\n  ".join(problems))
     if a.publication and pub:
         raise SystemExit("publication mode blocked:\n  " + "\n  ".join(pub))
+    n_views = 1 + len(task["observation"].get("extra_views", []))
     kind = "red_fridge_state_debug" if a.state_debug else ("red_fridge_smoke" if a.smoke else "red_fridge")
+    if n_views > 1 and not a.state_debug:  # multi-camera runs never share a folder with single-camera ones
+        kind += "_two_cams" if n_views == 2 else f"_{n_views}cams"
     run_dir = Path(a.out_root) / kind / dr["method"] / f"seed_{a.seed}"
     (run_dir / "checkpoints").mkdir(parents=True, exist_ok=True)
 
@@ -258,13 +261,14 @@ def main(argv=None) -> int:
     env = FridgeVecEnv(a.task_config, num_envs=B, seed=a.seed, manifest=manifest, physics_samples=sampler.sample(B),
                        sim_backend=a.sim_backend, visual=not a.state_debug, device=a.device,
                        render_chunk=ppo["render_chunk"], identified=identified)
-    crop = CropSpec.from_task(task)
-    S = task["observation"]["frame_stack"]
+    crops = CropSpec.views_from_task(task)
+    crop = crops[0]
+    S, V = task["observation"]["frame_stack"], len(crops)
     meta = dict(critic_dim=O.CRITIC_DIM, proprio_dim=O.PROPRIO_DIM, act_dim=3, frame_stack=S, image_size=crop.W,
-                init_log_std=ppo["init_log_std"], state_debug=a.state_debug)
+                init_log_std=ppo["init_log_std"], state_debug=a.state_debug, views=V)
     agent = AsymmetricAgent(**meta).to(a.device)
     opt = torch.optim.Adam(agent.parameters(), lr=ppo["learning_rate"], eps=1e-5)
-    preprocessing = O.preprocessing_json(crop, S, task["sim"]["policy_freq"], task["control"]["max_step_m"],
+    preprocessing = O.preprocessing_json(crops, S, task["sim"]["policy_freq"], task["control"]["max_step_m"],
                                          tcp_rotation(task))
     controller = {"type": "tcp_delta_position", "max_step_m": task["control"]["max_step_m"],
                   "workspace_lo": task["control"]["workspace_lo"], "workspace_hi": task["control"]["workspace_hi"],
@@ -295,7 +299,7 @@ def main(argv=None) -> int:
             tb = SummaryWriter(str(run_dir / "tensorboard"))
         except Exception as exc:
             print(f"[train] tensorboard disabled ({exc}); metrics.jsonl only", flush=True)
-    rgb_shape = None if a.state_debug else (crop.H, crop.W, 3 * S)
+    rgb_shape = None if a.state_debug else (crop.H, crop.W, 3 * S * V)
     buf = RolloutBuffer(T, B, rgb_shape=rgb_shape, proprio_dim=O.PROPRIO_DIM, critic_dim=O.CRITIC_DIM, act_dim=3,
                         device=a.device)
     n_rollouts = int(np.ceil(budget / (B * T)))

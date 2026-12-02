@@ -45,9 +45,12 @@ done
 SEEDS="1 2 3 4 5" TIMESTEPS=5000000 bash scripts/rl/train_ours.sh
 SEEDS="1 2 3 4 5" TIMESTEPS=5000000 bash scripts/rl/train_baseline.sh
 
-# 5b. overnight: both methods, one seed, alternating 1M-transition stages (--resume), then the evaluation
-#     (SEED, TIMESTEPS per method = 3M, STAGE = 1M, NUM_ENVS, OUT_ROOT, EVAL=0 to skip the evaluation)
+# 5b. overnight: both methods, one seed, alternating 1M-transition stages (--resume; a crashed stage is resumed
+#     from checkpoints/last.pt up to MAX_RETRIES=3 times), then the evaluation
+#     (TWO_CAMS, SEED, TIMESTEPS per method = 3M, STAGE = 1M, NUM_ENVS, OUT_ROOT, EVAL=0 to skip the evaluation)
 bash scripts/rl/train_overnight.sh
+# same with the actor seeing cam_001 AND cam_002 (runs/red_fridge_two_cams/); 8 GB GPU: NUM_ENVS=64
+TWO_CAMS=1 NUM_ENVS=64 TIMESTEPS=1500000 STAGE=500000 bash scripts/rl/train_overnight.sh
 
 # 6. common evaluation (best and last checkpoints; same scenarios and held-out samples for every policy)
 bash scripts/rl/evaluate_all.sh                      # RUNS_ROOT=runs/red_fridge by default
@@ -60,6 +63,19 @@ Other flags of `parttwin1d.rl.train`: `--sim-backend physx_cpu` (single-env CPU 
 (state-only actor, diagnostic only, `runs/red_fridge_state_debug/`), `--resume` (from `checkpoints/last.pt` at a
 fresh episode boundary), `--num-envs`, `--render-chunk`, `--no-tensorboard`, `--publication`.
 TensorBoard: `tensorboard --logdir runs/red_fridge`.
+
+## Optional second camera
+
+`configs/rl/red_fridge_task_two_cams.yaml` (`extends: red_fridge_task.yaml`, only `observation.extra_views`
+differs) adds `cam_002` with a fixed ROI x 190, y 60, 420 x 420 px (5 x 84; door sweep + demonstration TCP path).
+Per frame the views are concatenated along channels (`rgb [B,84,84,9V]`, channel = s*3V + v*3 + c); the actor
+has one NatureCNN per view (separate weights) and concatenates the features. Single-camera checkpoints are
+unchanged. Runs go to `runs/red_fridge_two_cams/`; train, evaluate and the scripts take `--task-config` /
+`TASK_CONFIG`, and evaluation refuses a task config whose cameras differ from the policy's. Both methods of a
+comparison must use the same task config. Cost (RTX 4070 Laptop, 8 GB): 3DGS rendering is per view, so
+~86 transitions/s at 64 envs (7.5 GB device memory); 128 envs run out of memory (96 envs: 7.9 GB, too close).
+Debug images per camera: `python -m parttwin1d.rl.debug_views --task-config configs/rl/red_fridge_task_two_cams.yaml
+--episode assets/replay/final_red_fridge_episode_000000 --out runs/debug_views_two_cams`.
 
 ## Task in one paragraph
 

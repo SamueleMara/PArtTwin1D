@@ -2,7 +2,7 @@
 
     python -m parttwin1d.rl.export_policy --checkpoint runs/red_fridge/<method>/seed_1/checkpoints/best.pt
 
-The exported module maps ``(rgb uint8 [B,84,84,9], proprio float32 [B,22]) -> clip(mean, -1, 1)`` (deterministic,
+The exported module maps ``(rgb uint8 [B,84,84,9V], proprio float32 [B,22]) -> clip(mean, -1, 1)`` (deterministic,
 bounded). It contains no critic parameters. ``actor_export/equivalence.json`` records the max |eager - exported|
 on held-out observation tensors (must be 0 up to float tolerance).
 """
@@ -32,10 +32,11 @@ def export(agent, out_dir, preprocessing: dict, controller: dict, *, sample_obs=
         raise ValueError("state-debug actors use privileged state and are not deployable; nothing exported")
     actor = DeterministicActor(agent.actor).eval().cpu()
     S = preprocessing["rgb"]["frame_stack"]
+    V = preprocessing["rgb"].get("views", 1)
     H = W = preprocessing["rgb"]["crop"]["size"][0]
     g = torch.Generator().manual_seed(0)
     if sample_obs is None:
-        rgb = torch.randint(0, 256, (8, H, W, 3 * S), dtype=torch.uint8, generator=g)
+        rgb = torch.randint(0, 256, (8, H, W, 3 * S * V), dtype=torch.uint8, generator=g)
         prop = torch.randn(8, 22, generator=g)
     else:
         rgb, prop = sample_obs["rgb"].cpu(), sample_obs["proprio"].cpu()
@@ -44,7 +45,8 @@ def export(agent, out_dir, preprocessing: dict, controller: dict, *, sample_obs=
         e1, e2 = actor(rgb, prop), scripted(rgb, prop)
         e3 = actor(rgb, prop)
     scripted.save(str(out / "actor.pt"))
-    torch.save({"actor": agent.actor.state_dict(), "frame_stack": S, "image_size": H}, out / "actor_state_dict.pt")
+    torch.save({"actor": agent.actor.state_dict(), "frame_stack": S, "image_size": H, "views": V},
+               out / "actor_state_dict.pt")
     (out / "preprocessing.json").write_text(json.dumps(preprocessing, indent=2))
     (out / "controller.json").write_text(json.dumps(controller, indent=2))
     loaded = torch.jit.load(str(out / "actor.pt"))

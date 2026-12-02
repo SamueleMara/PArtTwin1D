@@ -18,7 +18,7 @@ TASK_SECTIONS = {
                 "ik_pos_tol_m", "ik_rot_tol_rad", "tracking_fail_rad"},
     "push_region": {"width_fraction", "height_range_m"},
     "reset": {"open_fraction", "standoff_m", "tangent_jitter_m", "manifest_size"},
-    "observation": {"camera", "roi_xywh", "size", "frame_stack"},
+    "observation": {"camera", "roi_xywh", "size", "frame_stack"},  # + optional extra_views
     "reward": {"w_progress", "w_reach", "w_success", "w_smooth", "w_time", "w_force", "w_unsafe", "sigma_m"},
     "force": {"validated", "tool_door_threshold_N", "unintended_threshold_N", "terminate_on_unsafe"},
     "success": {"q_tol_rad", "qvel_tol_rad_s", "hold_s"},
@@ -55,17 +55,56 @@ def _check(d: dict, allowed: set, name: str) -> None:
         raise RLConfigError(f"{name}: unknown keys {sorted(extra)} (allowed {sorted(allowed)})")
 
 
-def load_task(path) -> dict:
+OPTIONAL_SECTION_KEYS = {"observation": {"extra_views"}}
+
+
+def _merge(base: dict, over: dict) -> dict:
+    """Recursive mapping merge (``over`` wins; lists and scalars are replaced, not merged)."""
+    out = copy.deepcopy(base)
+    for k, v in over.items():
+        out[k] = _merge(out[k], v) if isinstance(v, dict) and isinstance(out.get(k), dict) else copy.deepcopy(v)
+    return out
+
+
+def _load_task_raw(path, depth: int = 0) -> dict:
+    """Task YAML with ``extends: <file in the same directory>`` resolved (overrides merged over the base)."""
     d = _load(path)
-    _check(d, TASK_KEYS, "task")
+    if "extends" not in d:
+        return d
+    if depth > 4:
+        raise RLConfigError(f"{d['_path']}: extends chain too deep")
+    p = Path(d["_path"])
+    base_p = (p.parent / d.pop("extends")).resolve()
+    if base_p.parent != p.parent:
+        raise RLConfigError(f"{p}: extends must name a file in the same directory (relative paths stay valid)")
+    out = _merge(_load_task_raw(base_p, depth + 1), d)
+    out["_path"] = str(p)
+    out["_extends"] = str(base_p)
+    return out
+
+
+def _check_views(obs: dict) -> None:
+    views = [{"camera": obs["camera"], "roi_xywh": obs["roi_xywh"]}] + list(obs.get("extra_views", []))
+    for i, v in enumerate(views):
+        if not isinstance(v, dict) or set(v) != {"camera", "roi_xywh"} or len(v["roi_xywh"]) != 4:
+            raise RLConfigError(f"task.observation view {i}: needs exactly camera + roi_xywh [u0, v0, w, h]")
+    names = [v["camera"] for v in views]
+    if len(set(names)) != len(names):
+        raise RLConfigError(f"task.observation: duplicate cameras {names}")
+
+
+def load_task(path) -> dict:
+    d = _load_task_raw(path)
+    _check(d, TASK_KEYS | {"_extends"}, "task")
     missing = TASK_KEYS - set(d)
     if missing:
         raise RLConfigError(f"task: missing keys {sorted(missing)}")
     for sec, keys in TASK_SECTIONS.items():
-        _check(d[sec], keys, f"task.{sec}")
+        _check(d[sec], keys | OPTIONAL_SECTION_KEYS.get(sec, set()), f"task.{sec}")
         miss = keys - set(d[sec])
         if miss:
             raise RLConfigError(f"task.{sec}: missing keys {sorted(miss)}")
+    _check_views(d["observation"])
     base = Path(d["_path"]).parent
     d["twin_config"] = str((base / d["twin_config"]).resolve())
     d["asset"]["sim_model_record"] = str((base / d["asset"]["sim_model_record"]).resolve())
@@ -121,6 +160,7 @@ def load_eval(path) -> dict:
 def resolved(cfg: dict) -> dict:
     out = copy.deepcopy(cfg)
     out.pop("_path", None)
+    out.pop("_extends", None)
     return out
 
 

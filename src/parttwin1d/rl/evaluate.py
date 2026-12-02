@@ -48,6 +48,9 @@ def evaluate_policy(agent, task_path, manifest, samples, starts, *, num_envs: in
             env = FridgeVecEnv(task_path, num_envs=B, seed=0, manifest=manifest, physics_samples=chunk_s,
                                visual=not agent.state_debug, device=device, render_chunk=render_chunk,
                                autoreset=False, identified=identified)
+            if env.visual and getattr(agent, "views", 1) != env.views:
+                raise SystemExit(f"policy trained on {getattr(agent, 'views', 1)} camera view(s), task config "
+                                 f"{task_path} has {env.views}: pass the run's --task-config")
             ao, co = env.reset(starts=chunk_i)
         else:
             ao, co = env.reconfigure(chunk_s, starts=chunk_i)
@@ -57,7 +60,10 @@ def evaluate_policy(agent, task_path, manifest, samples, starts, *, num_envs: in
                 raw, _, _ = agent.act(ao, co, deterministic=True)
             ao, co, _, _, _, info = env.step(raw)
             if video_dir is not None and s == 0 and env.visual:
-                frames.append(ao["rgb"][:video_episodes, ..., -3:].cpu().numpy())
+                last = ao["rgb"][:video_episodes, ..., -3 * env.views:]  # newest frame, all views
+                k, H, W, _ = last.shape  # views side by side
+                frames.append(last.reshape(k, H, W, env.views, 3).permute(0, 1, 3, 2, 4).reshape(
+                    k, H, env.views * W, 3).cpu().numpy())
             for e in info["episodes"]:
                 seen.setdefault(e["env"], e)
             if len(seen) == B:
@@ -111,9 +117,10 @@ def seed_bootstrap(per_seed: list[float], n: int = 10000, seed: int = 0) -> dict
 def main(argv=None) -> int:
     import torch
 
+    from ..rendering.cropped_camera import CropSpec
     from ..sim.domain_randomization import PhysicsSampler, build_spec
     from ..tasks.close_fridge import load_or_build_manifest
-    from .config import load_dr, load_eval
+    from .config import load_dr, load_eval, load_task
     from .networks import AsymmetricAgent
 
     ap = argparse.ArgumentParser(prog="python -m parttwin1d.rl.evaluate", description=__doc__.splitlines()[0])
@@ -147,6 +154,10 @@ def main(argv=None) -> int:
         ck = torch.load(run / "checkpoints" / f"{a.checkpoint}.pt", map_location=a.device, weights_only=False)
         agent = AsymmetricAgent(**ck["agent_meta"]).to(a.device).eval()
         agent.load_state_dict(ck["agent"])
+        cams = ck["preprocessing"]["rgb"].get("cameras", [ck["preprocessing"]["rgb"]["crop"]["camera"]])
+        want = [c.camera for c in CropSpec.views_from_task(load_task(a.task_config))]
+        if not agent.state_debug and cams != want:
+            raise SystemExit(f"{run}: trained on cameras {cams}, --task-config {a.task_config} renders {want}")
         out = run / "eval" / a.checkpoint
         out.mkdir(parents=True, exist_ok=True)
         res = {}
