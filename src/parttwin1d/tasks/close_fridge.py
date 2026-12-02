@@ -165,8 +165,12 @@ class DoorGeometry:
 
 
 def reward_terms(task: dict, *, e_prev, e_now, pot_prev, pot_now, closed_prev, closed_now, first_success,
-                 a_now, a_prev, force_cost, unsafe):
-    """Per-term rewards [B] (dict) and their sum. All inputs torch [B] (a_* [B,3])."""
+                 a_now, a_prev, force_cost, unsafe, final_qd=None):
+    """Per-term rewards [B] (dict) and their sum. All inputs torch [B] (a_* [B,3]).
+
+    ``final_qd`` [B]: robot joint speed norm (rad/s) at the LAST step of an episode, 0 elsewhere; the ``final_qd``
+    term (rest-to-rest) exists only when the task configures ``reward.w_final_qd``.
+    """
     r = task["reward"]
     gate = (~closed_prev) & (~closed_now)  # no reaching shaping once the door is closed (allows release)
     terms = {
@@ -178,23 +182,29 @@ def reward_terms(task: dict, *, e_prev, e_now, pot_prev, pot_now, closed_prev, c
         "unsafe": -r["w_unsafe"] * unsafe.to(e_now.dtype),
         "time": -r["w_time"] * e_now.new_ones(e_now.shape),
     }
+    if "w_final_qd" in r:
+        terms["final_qd"] = -r["w_final_qd"] * (e_now.new_zeros(e_now.shape) if final_qd is None else final_qd)
     total = sum(terms.values())
     return total, terms
 
 
 class SuccessTracker:
     """Stable closure: |q - q_closed| < q_tol and |qd| < qd_tol at the policy boundary, with no substep
-    excursion beyond q_tol, for ``hold_steps`` consecutive policy steps. Success is reported once."""
+    excursion beyond q_tol, for ``hold_steps`` consecutive policy steps. Success is reported once.
+    With ``robot_qd_tol`` (rest-to-rest tasks) the robot's max |joint speed| must also stay below it."""
 
-    def __init__(self, num_envs: int, hold_steps: int, q_tol: float, qd_tol: float, device):
+    def __init__(self, num_envs: int, hold_steps: int, q_tol: float, qd_tol: float, device,
+                 robot_qd_tol: float | None = None):
         import torch
 
-        self.hold_steps, self.q_tol, self.qd_tol = hold_steps, q_tol, qd_tol
+        self.hold_steps, self.q_tol, self.qd_tol, self.robot_qd_tol = hold_steps, q_tol, qd_tol, robot_qd_tol
         self.count = torch.zeros(num_envs, dtype=torch.long, device=device)
         self.done = torch.zeros(num_envs, dtype=torch.bool, device=device)
 
-    def update(self, q_err_now, qd_now, q_err_max_substep):
+    def update(self, q_err_now, qd_now, q_err_max_substep, robot_qd_max=None):
         ok = (q_err_now < self.q_tol) & (qd_now.abs() < self.qd_tol) & (q_err_max_substep < self.q_tol)
+        if self.robot_qd_tol is not None:
+            ok &= robot_qd_max < self.robot_qd_tol
         self.count = (self.count + 1) * ok
         first = (self.count >= self.hold_steps) & ~self.done
         self.done |= first
@@ -295,7 +305,8 @@ def load_task_bundle(task_path):
     if twin.robot is None or twin.robot.uid != "doosan_m0609_pointed_tip":
         raise ValueError(f"{task['twin_config']}: the task needs robot doosan_m0609_pointed_tip")
     if twin.robot.control_mode != "pd_joint_pos":
-        raise ValueError("the task drives pd_joint_pos (absolute joint targets from the TCP controller)")
+        raise ValueError("the task twin config must use pd_joint_pos (the task env selects its own low-level mode: "
+                         "pd_joint_pos, or pd_joint_pos_vel for control.mode tcp_velocity)")
     if not np.allclose(twin.T_world_root, np.eye(4)) or not np.allclose(twin.robot.T_world_base, np.eye(4)):
         raise ValueError("task assumes world = robot base_link = fridge static_link (identity root/base poses)")
     return task, twin, derived(task)
@@ -397,6 +408,8 @@ def task_env_class():
             r.set_qpos(rq)
             r.set_qvel(torch.zeros_like(rq))
             r.set_joint_drive_targets(rq, joints=r.get_active_joints())
+            if self.control_mode == "pd_joint_pos_vel":  # velocity mode: start at rest
+                r.set_joint_drive_velocity_targets(torch.zeros_like(rq), joints=r.get_active_joints())
             self.twin.set_qpos(dq)
             self.twin.set_qvel(torch.zeros_like(dq))
             self.twin.set_joint_drive_targets(dq, joints=self.twin.get_active_joints())
@@ -432,11 +445,18 @@ def register_task(max_episode_steps: int | None = None) -> str:
     return TASK_ID
 
 
+def sim_control_mode(task: dict) -> str:
+    """ManiSkill low-level mode: absolute joint targets (delta-position task) or targets + velocity feed-forward."""
+    from ..rl.config import control_mode
+
+    return "pd_joint_pos_vel" if control_mode(task) == "tcp_velocity" else "pd_joint_pos"
+
+
 def make_task_env(bundle, physics_samples, *, num_envs: int, sim_backend: str, visual: bool):
     cls = task_env_class()
     return cls(bundle=bundle, physics_samples=physics_samples, visual=visual, num_envs=num_envs,
                sim_backend=sim_backend, render_backend="gpu" if visual else "none", obs_mode="none",
-               control_mode="pd_joint_pos")
+               control_mode=sim_control_mode(bundle[0]))
 
 
 # ----------------------------------------------------------------------------- reset manifest
@@ -522,7 +542,10 @@ def build_reset_manifest(bundle, n: int, seed: int = 0, *, max_tries: int = 20, 
 def manifest_path(task: dict, cache_dir: str | Path, seed: int = 0) -> Path:
     from ..rl.config import digest
 
-    key = digest({"reset": task["reset"], "push_region": task["push_region"], "control": task["control"],
+    # velocity-mode keys do not change the starts: same manifest for both control modes
+    ctrl = {k: v for k, v in task["control"].items() if k not in ("mode", "max_speed_m_s", "max_acc_m_s2",
+                                                                    "orientation_gain")}
+    key = digest({"reset": task["reset"], "push_region": task["push_region"], "control": ctrl,
                   "twin": task["twin_config"], "q": [task["q_closed"], task["q_open_reference"]], "seed": seed,
                   "version": 1})[:16]
     return Path(cache_dir) / f"reset_manifest_{key}.npz"
@@ -558,12 +581,13 @@ def load_or_build_manifest(task_path: str, cache_dir: str | Path, seed: int = 0)
 
 
 def scripted_action(geo: DoorGeometry, tcp_p, door_q, max_step: float, *, depth: float = 0.015,
-                    q_tol: float = 0.035, approach_standoff: float = 0.01):
+                    q_tol: float = 0.035, approach_standoff: float = 0.01, rest_when_closed: bool = False):
     """Privileged scripted pusher (validation only, never a training signal or demonstration).
 
     Approach: TCP to a point ``approach_standoff`` outside the pushing-patch centre; then push towards a point
     ``depth`` behind the face (the door moves away, the target moves with it); once |q - q_closed| < q_tol,
-    retract along the face normal. Returns normalized actions [B,3] in [-1, 1].
+    retract along the face normal (``rest_when_closed``: stop instead, for the rest-to-rest velocity task). With
+    velocity control ``max_step`` is the distance per policy step at full speed. Returns actions [B,3] in [-1, 1].
     """
     import torch
 
@@ -576,5 +600,5 @@ def scripted_action(geo: DoorGeometry, tcp_p, door_q, max_step: float, *, depth:
     target = geo.patch_point(door_q, 0.0, 0.0, sd)
     a = (target - tcp_p) / max_step
     closed = (door_q - geo.q_closed).abs() < q_tol
-    a = torch.where(closed[:, None], geo.normal_world(door_q), a)
+    a = torch.where(closed[:, None], torch.zeros_like(a) if rest_when_closed else geo.normal_world(door_q), a)
     return a.clamp(-1.0, 1.0).float()

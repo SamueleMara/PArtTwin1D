@@ -96,6 +96,9 @@ def summarize(rows: list[dict]) -> dict:
            "time_to_close_s": float(np.mean(t)) if t else None, "peak_tool_door_N": f("peak_tool_door_N"),
            "peak_arm_object_N": f("peak_arm_object_N"), "path_m": f("path_m"), "smoothness": f("smooth"),
            "ctrl_fail_rate": f("ctrl_fail"), "unintended_contact_rate": float(np.mean([r["peak_arm_object_N"] > 0 for r in rows]))}
+    for k in ("final_robot_qd", "peak_tool_body_N", "unsafe_steps"):
+        if rows and k in rows[0]:
+            out[k] = f(k)
     if rows and "success_after_release" in rows[0]:
         out["success_after_release"] = f("success_after_release")
     fails = {"timeout": sum(1 for r in rows if not r["success"] and r["truncated"]),
@@ -120,7 +123,7 @@ def main(argv=None) -> int:
     from ..rendering.cropped_camera import CropSpec
     from ..sim.domain_randomization import PhysicsSampler, build_spec
     from ..tasks.close_fridge import load_or_build_manifest
-    from .config import load_dr, load_eval, load_task
+    from .config import control_mode, load_dr, load_eval, load_task
     from .networks import AsymmetricAgent
 
     ap = argparse.ArgumentParser(prog="python -m parttwin1d.rl.evaluate", description=__doc__.splitlines()[0])
@@ -158,6 +161,10 @@ def main(argv=None) -> int:
         want = [c.camera for c in CropSpec.views_from_task(load_task(a.task_config))]
         if not agent.state_debug and cams != want:
             raise SystemExit(f"{run}: trained on cameras {cams}, --task-config {a.task_config} renders {want}")
+        mode = control_mode(load_task(a.task_config))
+        if ck["controller"]["type"] != mode:
+            raise SystemExit(f"{run}: trained with control {ck['controller']['type']}, --task-config {a.task_config} "
+                             f"uses {mode}")
         out = run / "eval" / a.checkpoint
         out.mkdir(parents=True, exist_ok=True)
         res = {}

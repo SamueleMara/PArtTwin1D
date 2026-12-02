@@ -21,7 +21,7 @@ to ``~/.cache/parttwin1d/robots/`` with
   holder base; without the STL, a thin cylinder. Tip sphere = TCP marker.
 
 Registered agent uids: ``doosan_m0609`` (bare flange), ``doosan_m0609_pointed_tip``,
-``doosan_m0609_bare_force_sensor``. Controllers: ``pd_joint_pos`` (interactive),
+``doosan_m0609_bare_force_sensor``. Controllers: ``pd_joint_pos`` (interactive), ``pd_joint_pos_vel`` (RL velocity mode),
 ``pd_joint_delta_pos``, ``pd_ee_pose`` (absolute EE pose = recorded position +
 rotation vector of frame ``ee`` in ``base_link``; IK via ManiSkill/pytorch_kinematics),
 ``pd_ee_delta_pose``.
@@ -32,6 +32,7 @@ Not modelled: the Inspire RH56 hand named in the recordings' robot tag — every
 from __future__ import annotations
 
 import hashlib
+import math
 from pathlib import Path
 
 import numpy as np
@@ -179,7 +180,8 @@ def register_agents() -> list[str]:
         return uids
     import sapien
     from mani_skill.agents.base_agent import BaseAgent, Keyframe
-    from mani_skill.agents.controllers import PDEEPoseControllerConfig, PDJointPosControllerConfig
+    from mani_skill.agents.controllers import (PDEEPoseControllerConfig, PDJointPosControllerConfig,
+                                               PDJointPosVelControllerConfig)
     from mani_skill.agents.registration import REGISTERED_AGENTS, register_agent
     from mani_skill.utils import sapien_utils
 
@@ -206,8 +208,13 @@ def register_agents() -> list[str]:
             ee_delta = PDEEPoseControllerConfig(joint_names=self.arm_joint_names, pos_lower=-0.1, pos_upper=0.1,
                                                 rot_lower=-0.1, rot_upper=0.1, ee_link=self.ee_link_name,
                                                 urdf_path=self.urdf_path, **kw)
+            # absolute joint position target + velocity feed-forward (RL task control.mode: tcp_velocity)
+            joint_pos_vel = PDJointPosVelControllerConfig(self.arm_joint_names, lower=None, upper=None,
+                                                          vel_lower=-math.pi, vel_upper=math.pi,
+                                                          normalize_action=False, **kw)
             return dict(pd_joint_pos=dict(arm=joint_pos), pd_joint_delta_pos=dict(arm=joint_delta),
-                        pd_ee_pose=dict(arm=ee_pose), pd_ee_delta_pose=dict(arm=ee_delta))
+                        pd_ee_pose=dict(arm=ee_pose), pd_ee_delta_pose=dict(arm=ee_delta),
+                        pd_joint_pos_vel=dict(arm=joint_pos_vel))
 
         def _after_init(self):
             self.ee = sapien_utils.get_obj_by_name(self.robot.get_links(), self.ee_link_name)

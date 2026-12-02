@@ -70,6 +70,9 @@ def _agg(eps: list) -> dict:
     for k in eps[0]:
         if k.startswith("term_"):
             out[k] = f(k)
+    for k in ("final_robot_qd", "peak_tool_body_N", "unsafe_steps"):
+        if k in eps[0]:
+            out[k] = f(k)
     t = [e["time_to_close_s"] for e in eps if e["time_to_close_s"] is not None]
     out["time_to_close_s"] = float(np.mean(t)) if t else None
     return out
@@ -105,7 +108,7 @@ def run_preflight(a, task) -> int:
     return 0
 
 
-def scripted_validation(task_path, manifest, n_envs: int = 8, sim_backend=None) -> dict:
+def scripted_validation(task_path, manifest, n_envs: int = 8, sim_backend=None, device: str = "cuda") -> dict:
     """Physical-contact scripted closure + release from manifest starts (nominal physics, no joint actuation)."""
     import torch
 
@@ -117,6 +120,7 @@ def scripted_validation(task_path, manifest, n_envs: int = 8, sim_backend=None) 
     n = n_envs if (sim_backend or "physx_cuda") == "physx_cuda" else 1
     starts = np.linspace(0, len(manifest["door_q"]) - 1, n).round().astype(int)
     env = FridgeVecEnv(task_path, num_envs=n, seed=0, manifest=manifest, visual=False, sim_backend=sim_backend,
+                       device=device,
                        physics_samples=[PhysicsSample(f"nominal-{i}", J, c, 0.0, 1.0) for i in range(n)],
                        autoreset=False, start_indices=starts)
     try:
@@ -125,7 +129,8 @@ def scripted_validation(task_path, manifest, n_envs: int = 8, sim_backend=None) 
         eps = []
         for _ in range(env.horizon):
             st = env.state()
-            a = scripted_action(env.geo, st["tcp_T"][:, :3, 3], st["door_q"], env.task["control"]["max_step_m"])
+            a = scripted_action(env.geo, st["tcp_T"][:, :3, 3], st["door_q"], env.step_m,
+                                rest_when_closed=env.vctrl is not None)
             _, _, _, term, trunc, info = env.step(a)
             for e in info["episodes"]:
                 if e["env"] not in done_at:
@@ -140,7 +145,8 @@ def scripted_validation(task_path, manifest, n_envs: int = 8, sim_backend=None) 
     return {"envs": n, "starts": starts.tolist(), "success": [bool(e["success"]) for e in eps],
             "time_to_close_s": [e["time_to_close_s"] for e in eps],
             "peak_tool_door_N": [round(e["peak_tool_door_N"], 2) for e in eps],
-            "peak_arm_object_N": [round(e["peak_arm_object_N"], 2) for e in eps], "release": rel,
+            "peak_arm_object_N": [round(e["peak_arm_object_N"], 2) for e in eps],
+            "final_robot_qd": [round(e["final_robot_qd"], 4) for e in eps], "release": rel,
             "note": "scripted pusher uses privileged door geometry; validation only (no demonstration, no joint actuation)"}
 
 
@@ -151,7 +157,7 @@ def task_release(env) -> dict:
     t = env.task["release_eval"]
     pf = env.task["sim"]["policy_freq"]
     n_ret, n_dw = int(round(t["retract_s"] * pf)), int(round(t["dwell_s"] * pf))
-    scale = min(1.0, t["retract_m"] / max(1e-9, n_ret * env.task["control"]["max_step_m"]))
+    scale = min(1.0, t["retract_m"] / max(1e-9, n_ret * env.step_m))
     contact_after, err = [], []
     for k in range(n_ret + n_dw):
         st = env.state()
@@ -164,6 +170,28 @@ def task_release(env) -> dict:
     tol = env.task["success"]["q_tol_rad"]
     return {"retract_m": t["retract_m"], "dwell_s": t["dwell_s"], "tool_door_contact_after_retract": contact_after,
             "closed_after_dwell": (err[-1] < tol).tolist(), "max_err_during_dwell_rad": err[n_ret:].max(0).tolist()}
+
+
+def controller_json(task: dict, repeat: int) -> dict:
+    """Low-level controller contract saved with checkpoints / exports (``type`` = task control mode)."""
+    from .config import control_mode
+
+    c = task["control"]
+    out = {"type": control_mode(task), "max_step_m": c["max_step_m"],
+           "workspace_lo": c["workspace_lo"], "workspace_hi": c["workspace_hi"],
+           "tcp_orientation_rotvec": c["tcp_orientation_rotvec"],
+           "T_ee_tcp_z_m": 0.1876174, "action_repeat_control_steps": repeat,
+           "control_freq_hz": task["sim"]["control_freq"], "policy_freq_hz": task["sim"]["policy_freq"],
+           "target": "absolute joint target from DLS IK, held for every control step of a policy step",
+           "note": "simulation settings, NOT hardware safety limits"}
+    if out["type"] == "tcp_velocity":
+        del out["max_step_m"]
+        out.update({"max_speed_m_s": c["max_speed_m_s"], "max_acc_m_s2": c["max_acc_m_s2"],
+                    "orientation_gain_1_s": c.get("orientation_gain", 10.0),
+                    "target": "per control step: joint position + velocity reference (pd_joint_pos_vel) by resolved "
+                              "rate (DLS) from the rate-limited commanded TCP velocity; reference re-anchored at the "
+                              "measured joints at every policy step; URDF joint speed limits"})
+    return out
 
 
 def main(argv=None) -> int:
@@ -215,8 +243,12 @@ def main(argv=None) -> int:
         raise SystemExit("asset preflight failed:\n  " + "\n  ".join(problems))
     if a.publication and pub:
         raise SystemExit("publication mode blocked:\n  " + "\n  ".join(pub))
+    from .config import control_mode
+
     n_views = 1 + len(task["observation"].get("extra_views", []))
     kind = "red_fridge_state_debug" if a.state_debug else ("red_fridge_smoke" if a.smoke else "red_fridge")
+    if control_mode(task) == "tcp_velocity":  # velocity-control runs never share a folder with position ones
+        kind += "_velocity"
     if n_views > 1 and not a.state_debug:  # multi-camera runs never share a folder with single-camera ones
         kind += "_two_cams" if n_views == 2 else f"_{n_views}cams"
     run_dir = Path(a.out_root) / kind / dr["method"] / f"seed_{a.seed}"
@@ -269,14 +301,8 @@ def main(argv=None) -> int:
     agent = AsymmetricAgent(**meta).to(a.device)
     opt = torch.optim.Adam(agent.parameters(), lr=ppo["learning_rate"], eps=1e-5)
     preprocessing = O.preprocessing_json(crops, S, task["sim"]["policy_freq"], task["control"]["max_step_m"],
-                                         tcp_rotation(task))
-    controller = {"type": "tcp_delta_position", "max_step_m": task["control"]["max_step_m"],
-                  "workspace_lo": task["control"]["workspace_lo"], "workspace_hi": task["control"]["workspace_hi"],
-                  "tcp_orientation_rotvec": task["control"]["tcp_orientation_rotvec"],
-                  "T_ee_tcp_z_m": 0.1876174, "action_repeat_control_steps": env.repeat,
-                  "control_freq_hz": task["sim"]["control_freq"], "policy_freq_hz": task["sim"]["policy_freq"],
-                  "target": "absolute joint target from DLS IK, held for every control step of a policy step",
-                  "note": "simulation settings, NOT hardware safety limits"}
+                                         tcp_rotation(task), task["control"])
+    controller = controller_json(task, env.repeat)
     start_rollout, global_step, best = 0, 0, -1.0
     ck_last = run_dir / "checkpoints" / "last.pt"
     if a.resume and ck_last.is_file():

@@ -51,6 +51,8 @@ SEEDS="1 2 3 4 5" TIMESTEPS=5000000 bash scripts/rl/train_baseline.sh
 bash scripts/rl/train_overnight.sh
 # same with the actor seeing cam_001 AND cam_002 (runs/red_fridge_two_cams/); 8 GB GPU: NUM_ENVS=64
 TWO_CAMS=1 NUM_ENVS=64 TIMESTEPS=1500000 STAGE=500000 bash scripts/rl/train_overnight.sh
+# velocity control + force penalty + rest-to-rest (runs/red_fridge_velocity/), same env vars
+bash scripts/rl/train_velocity_overnight.sh
 
 # 6. common evaluation (best and last checkpoints; same scenarios and held-out samples for every policy)
 bash scripts/rl/evaluate_all.sh                      # RUNS_ROOT=runs/red_fridge by default
@@ -77,6 +79,27 @@ comparison must use the same task config. Cost (RTX 4070 Laptop, 8 GB): 3DGS ren
 Debug images per camera: `python -m parttwin1d.rl.debug_views --task-config configs/rl/red_fridge_task_two_cams.yaml
 --episode assets/replay/final_red_fridge_episode_000000 --out runs/debug_views_two_cams`.
 
+## Velocity control, force penalty, rest-to-rest
+
+`configs/rl/red_fridge_task_velocity.yaml` (`extends: red_fridge_task.yaml`; only `control`, `reward`, `force`,
+`success` differ; same cam_001 ROI, proprio, reset manifest, horizon). Deployment inputs stay robot joint state
+(+ TCP pose by FK, previous action) and cam_001; the export's `preprocessing.json` lists them (`deployment_inputs`).
+
+- **Action**: TCP linear velocity `v_des = a * 0.10 m/s` (Euclidean bound; demonstration `vel_cmd` peak 0.080 m/s),
+  fixed tool orientation. The commanded velocity follows `v_des` with `||dv/dt|| <= 1.0 m/s^2` (demonstration peak
+  0.64 m/s^2), continuous across policy steps; zero action ramps to rest in 0.1 s. The real-robot driver must apply
+  the same limiter. Low level (`TcpVelocityController`, 50 Hz): resolved-rate DLS on a joint reference re-anchored at
+  the measured joints every policy step (no wind-up under contact), URDF joint speed limits, ManiSkill
+  `pd_joint_pos_vel` (position target + velocity feed-forward).
+- **Force**: `-0.1 * min(relu(F - 15 N) / 15 N, 10)` per policy step on the peak tool-door contact force (500 Hz);
+  `-0.5` per step with unintended contact > 1 N (any arm link, or the tool on the fridge body). Threshold source:
+  demonstration wrench, |F| peak 5.6 N, p95 0.36 N (`force.source`; development values, `validated: false`).
+- **Rest-to-rest**: episodes start at rest (manifest); `-10 * ||qd_robot||` (rad/s) at the last step of every episode;
+  stable success additionally needs `max |qd_robot| < 0.02 rad/s` during the 0.5 s hold.
+- Checkpoints carry `controller.type: tcp_velocity`; evaluation refuses a task config with another control mode.
+- Scripted check (CPU PhysX, nominal physics): closes in 2.1 s, final joint speed 8e-4 rad/s, pushing force ~7 N
+  (189 N impact spike when hitting the door at full speed, which the force term penalizes), release holds.
+
 ## Task in one paragraph
 
 Policy at 10 Hz: action `a in [-1,1]^3` = TCP translation in the robot base frame, x 10 mm, Euclidean norm
@@ -95,15 +118,15 @@ steps (substep excursions included). Horizon 10 s (truncation). Evaluation adds 
 
 ```
 src/parttwin1d/tasks/close_fridge.py        task env (PArtTwinCloseFridge-v1), door geometry, reward/success, contacts, reset manifest
-src/parttwin1d/robots/tcp_controller.py     batched GPU FK / DLS IK, TCP delta controller
+src/parttwin1d/robots/tcp_controller.py     batched GPU FK / DLS IK, TCP delta and TCP velocity controllers
 src/parttwin1d/sim/domain_randomization.py  distributions, sampler (physics RNG stream), per-scene application + readback
 src/parttwin1d/sim/physics_validation.py    robotless torque-response checks
 src/parttwin1d/rendering/cropped_camera.py  ROI intrinsics, real-image adapter
 src/parttwin1d/rendering/batched_renderer.py batched 3DGS (one rasterization per chunk, projection cache, frustum culling)
 src/parttwin1d/rendering/robot_layer.py     + BatchedRobotLayer / composite_batched (per-env link ids)
 src/parttwin1d/rl/{config,observations,vec_env,networks,rollout_buffer,ppo,train,evaluate,export_policy,benchmark,preflight}.py
-configs/rl/{red_fridge_task,ppo_rgb,physics_informed,broad_dr,nominal,evaluation}.yaml
-scripts/rl/{preflight,benchmark_rendering,train_ours,train_baseline,evaluate_all}.sh
+configs/rl/{red_fridge_task,red_fridge_task_two_cams,red_fridge_task_velocity,ppo_rgb,physics_informed,broad_dr,nominal,evaluation}.yaml
+scripts/rl/{preflight,benchmark_rendering,train_ours,train_baseline,train_overnight,train_velocity_overnight,evaluate_all}.sh
 tests/rl/  (T01-T18; GPU gates opt-in with PARTTWIN_RUN_GPU_TESTS=1)
 ```
 

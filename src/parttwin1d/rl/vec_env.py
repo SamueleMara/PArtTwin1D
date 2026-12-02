@@ -6,6 +6,8 @@ One ``step(raw_action)``:
 2. one absolute joint target from the TCP controller (measured TCP + bounded delta, fixed orientation, IK);
 3. ``action_repeat`` ManiSkill control steps (50 Hz, ``pd_joint_pos``) holding that target; contact forces
    are sampled every physics step (500 Hz) and the door error at every control step;
+   (``control.mode: tcp_velocity``: the action is a TCP velocity; every control step gets a new joint position +
+   velocity reference from ``TcpVelocityController``, ``pd_joint_pos_vel``)
 4. reward / success / termination from the privileged state; truncation at the policy horizon;
 5. automatic partial reset of finished environments (manifest starts, reset RNG stream), recording the
    final critic observation for timeout bootstrapping before the reset;
@@ -38,7 +40,9 @@ class FridgeVecEnv:
         from ..rendering.batched_renderer import BatchedGaussianRenderer
         from ..rendering.cropped_camera import CropSpec
         from ..robots.doosan import build_urdf
-        from ..robots.tcp_controller import BatchedKinematics, TcpControlConfig, TcpDeltaController
+        from ..robots.tcp_controller import (BatchedKinematics, TcpControlConfig, TcpDeltaController,
+                                             TcpVelocityConfig, TcpVelocityController)
+        from .config import control_mode, force_penalties_enabled
         from ..tasks.close_fridge import DoorGeometry, SuccessTracker, load_task_bundle, make_task_env, tcp_rotation
 
         self.bundle = load_task_bundle(task_path)
@@ -58,6 +62,16 @@ class FridgeVecEnv:
         self.ctrl = TcpDeltaController(self.kin, TcpControlConfig(
             c["max_step_m"], tuple(map(tuple, self.R_tcp)), tuple(c["workspace_lo"]), tuple(c["workspace_hi"]),
             c["ik_iters"], c["ik_damping"], c["ik_pos_tol_m"], c["ik_rot_tol_rad"]))
+        self.mode = control_mode(self.task)
+        self.force_on = force_penalties_enabled(self.task)
+        self.vctrl = None
+        if self.mode == "tcp_velocity":
+            self.vctrl = TcpVelocityController(self.kin, TcpVelocityConfig(
+                c["max_speed_m_s"], c["max_acc_m_s2"], tuple(map(tuple, self.R_tcp)), tuple(c["workspace_lo"]),
+                tuple(c["workspace_hi"]), self.der["control_dt"], c.get("orientation_gain", 10.0),
+                c["ik_damping"], c["ik_pos_tol_m"], c["ik_rot_tol_rad"]), self.B)
+        # TCP displacement per policy step at full action (scripted validation / release scaling)
+        self.step_m = c["max_speed_m_s"] * self.der["policy_dt"] if self.vctrl is not None else c["max_step_m"]
         backend = sim_backend or self.task["sim"]["backend"]
         if backend == "physx_cpu" and self.B != 1:
             raise ValueError("physx_cpu is the single-env diagnostic mode (num_envs = 1)")
@@ -74,7 +88,8 @@ class FridgeVecEnv:
                                                               device=device, chunk=render_chunk))
         self.renderer = self.renderers[0] if self.renderers else None
         self.tracker = SuccessTracker(self.B, self.der["hold_steps"], self.task["success"]["q_tol_rad"],
-                                      self.task["success"]["qvel_tol_rad_s"], self.device)
+                                      self.task["success"]["qvel_tol_rad_s"], self.device,
+                                      self.task["success"].get("robot_qd_tol_rad_s"))
         self.horizon = self.der["horizon_steps"]
         self.repeat = self.der["action_repeat"]
         S, H, W = self.task["observation"]["frame_stack"], self.crop.H, self.crop.W
@@ -193,7 +208,7 @@ class FridgeVecEnv:
             z = lambda dt=torch.float32: torch.zeros(self.B, dtype=dt, device=self.device)  # noqa: E731
             self._ep = {k: z() for k in ("return", "length", "peak_tool_door_N", "peak_arm_object_N", "peak_tool_body_N",
                                          "ik_fail", "saturated", "norm_clipped", "ws_clipped", "path_m", "smooth",
-                                         "contact_steps", "force_sum_N", "success_step")}
+                                         "contact_steps", "force_sum_N", "success_step", "unsafe_steps")}
             self._ep_terms = {}
         for k in self._ep:
             self._ep[k][idx] = 0
@@ -214,8 +229,8 @@ class FridgeVecEnv:
             # ManiSkill 3.0.1 resets the controllers AFTER restoring the all-ones reset mask, which rewrites the
             # joint targets of the untouched envs to their current qpos; keep their commanded targets instead.
             ctrls = getattr(self.env.agent.controller, "controllers", {"arm": self.env.agent.controller})
-            saved = [(c, k, getattr(c, k).clone()) for c in ctrls.values() for k in ("_target_qpos", "_start_qpos")
-                     if getattr(c, k, None) is not None]
+            saved = [(c, k, getattr(c, k).clone()) for c in ctrls.values()
+                     for k in ("_target_qpos", "_start_qpos", "_target_qvel") if getattr(c, k, None) is not None]
             self.env.reset(options={**opts, "env_idx": idx})
             keep = torch.ones(self.B, dtype=torch.bool, device=self.device)
             keep[idx] = False
@@ -226,6 +241,8 @@ class FridgeVecEnv:
         e, pot, closed, _ = self._progress(st)
         self.e_prev[idx], self.pot_prev[idx], self.closed_prev[idx] = e[idx], pot[idx], closed[idx]
         self.prev_action[idx] = 0
+        if self.vctrl is not None:
+            self.vctrl.reset(idx)
         self.elapsed[idx] = 0
         self.tracker.reset(idx)
         self._new_episode_stats(idx)
@@ -271,17 +288,27 @@ class FridgeVecEnv:
         raw = raw_action.to(self.device, torch.float32)
         a = raw.clamp(-1.0, 1.0) if action_override is None else action_override
         st0 = self.state()
-        ct = self.ctrl.target(st0["robot_q"], a)
-        q_t = ct["q_target"].to(torch.float32)
         tcp0 = st0["tcp_T"][:, :3, 3]
+        if self.vctrl is None:
+            ct = self.ctrl.target(st0["robot_q"], a)
+            q_t = ct["q_target"].to(torch.float32)
+        else:
+            ct = {"norm_clipped": self.vctrl.begin(st0["robot_q"], a)}
         if self.device.type == "cuda":
             torch.cuda.synchronize(self.device)
         t1 = time.perf_counter()
         self.contacts.reset_peaks()
         qc = self.task["q_closed"]
         err_max = torch.zeros(self.B, device=self.device, dtype=torch.float64)
-        for _ in range(self.repeat):
-            self.env.step(q_t)
+        for k in range(self.repeat):
+            if self.vctrl is None:
+                self.env.step(q_t)
+            else:
+                ref = self.vctrl.step()
+                q_t = ref["q_ref"].to(torch.float32)
+                self.env.step(torch.cat([q_t, ref["qd_ref"].to(torch.float32)], -1))
+                ct["ik_ok"] = ref["ik_ok"] if k == 0 else ct["ik_ok"] & ref["ik_ok"]
+                ct["ws_clipped"] = ref["ws_clipped"] if k == 0 else ct["ws_clipped"] | ref["ws_clipped"]
             err_max = torch.maximum(err_max, (self.door.get_qpos()[:, 0].to(torch.float64) - qc).abs())
         if self.device.type == "cuda":
             torch.cuda.synchronize(self.device)
@@ -292,22 +319,28 @@ class FridgeVecEnv:
         finite = torch.isfinite(st["robot_q"]).all(-1) & torch.isfinite(st["door_q"])
         ctrl_fail = (~finite) | (track > self.task["control"]["tracking_fail_rad"])
         e, pot, closed, dist = self._progress(st)
-        first, _ = self.tracker.update((st["door_q"] - qc).abs().float(), st["door_qd"].float(), err_max.float())
+        robot_qd = torch.linalg.norm(st["robot_qd"].float(), dim=-1)
+        first, _ = self.tracker.update((st["door_q"] - qc).abs().float(), st["door_qd"].float(), err_max.float(),
+                                       st["robot_qd"].float().abs().amax(-1))
         f = self.task["force"]
-        if f["validated"]:
+        if self.force_on:
             thr = f["tool_door_threshold_N"]
             force_cost = torch.relu(peaks["tool_door"] - thr) / thr
-            unsafe = peaks["arm_object"] > f["unintended_threshold_N"]
+            if f.get("cost_cap") is not None:
+                force_cost = force_cost.clamp(max=f["cost_cap"])
+            # unintended contact: any arm link, or the tool on the fridge body
+            unsafe = torch.maximum(peaks["arm_object"], peaks["tool_body"]) > f["unintended_threshold_N"]
         else:
             force_cost = torch.zeros(self.B, device=self.device)
             unsafe = torch.zeros(self.B, dtype=torch.bool, device=self.device)
-        reward, terms = reward_terms(self.task, e_prev=self.e_prev, e_now=e, pot_prev=self.pot_prev, pot_now=pot,
-                                     closed_prev=self.closed_prev, closed_now=closed, first_success=first,
-                                     a_now=a, a_prev=self.prev_action, force_cost=force_cost, unsafe=unsafe)
         self.elapsed += 1
         terminated = first | ctrl_fail | (unsafe & bool(f["terminate_on_unsafe"]))
         truncated = (self.elapsed >= self.horizon) & ~terminated
         done = terminated | truncated
+        reward, terms = reward_terms(self.task, e_prev=self.e_prev, e_now=e, pot_prev=self.pot_prev, pot_now=pot,
+                                     closed_prev=self.closed_prev, closed_now=closed, first_success=first,
+                                     a_now=a, a_prev=self.prev_action, force_cost=force_cost, unsafe=unsafe,
+                                     final_qd=robot_qd * done.float())
         # ---- episode statistics
         ep = self._ep
         ep["return"] += reward
@@ -328,7 +361,8 @@ class FridgeVecEnv:
         for k, v in terms.items():
             self._ep_terms.setdefault(k, torch.zeros(self.B, device=self.device))
             self._ep_terms[k] += v
-        info = {"terms": terms, "success": first, "ctrl_fail": ctrl_fail, "unsafe": unsafe, "e": e,
+        ep["unsafe_steps"] += unsafe.float()
+        info = {"terms": terms, "success": first, "ctrl_fail": ctrl_fail, "unsafe": unsafe, "e": e, "robot_qd": robot_qd,
                 "door_q": st["door_q"].float(), "door_qd": st["door_qd"].float(), "peaks": peaks,
                 "ik_ok": ct["ik_ok"], "track_err": track, "dist": dist}
         self.prev_action = a.clone()
@@ -354,11 +388,14 @@ class FridgeVecEnv:
         return self.actor_obs(st), self.critic_obs(st, peaks_next), reward, terminated, truncated, info
 
     def _collect(self, didx, terminated, truncated, first, ctrl_fail, unsafe, e, st):
+        import torch
+
         rows = []
         ep = {k: v[didx].cpu().numpy() for k, v in self._ep.items()}
         terms = {k: v[didx].cpu().numpy() for k, v in self._ep_terms.items()}
         cols = {"terminated": terminated, "truncated": truncated, "success": self.tracker.done, "ctrl_fail": ctrl_fail,
-                "unsafe": unsafe, "final_e": e, "final_door_q": st["door_q"], "final_door_qd": st["door_qd"]}
+                "unsafe": unsafe, "final_e": e, "final_door_q": st["door_q"], "final_door_qd": st["door_qd"],
+                "final_robot_qd": torch.linalg.norm(st["robot_qd"].float(), dim=-1)}
         cols = {k: v[didx].float().cpu().numpy() for k, v in cols.items()}
         for j, b in enumerate(didx.cpu().numpy().tolist()):
             r = {"env": b, "physics_sample": self.physics[b].sample_id, "J": self.physics[b].J, "c": self.physics[b].c,

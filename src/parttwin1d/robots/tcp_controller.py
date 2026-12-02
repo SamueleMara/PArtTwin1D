@@ -1,4 +1,4 @@
-"""Batched (GPU) Doosan kinematics + the TCP delta-position controller of the RL task.
+"""Batched (GPU) Doosan kinematics + the TCP controllers of the RL task (delta position, velocity).
 
 The RL action is a normalized Cartesian TCP translation ``a in [-1, 1]^3`` at the policy rate
 (10 Hz) with a fixed, configured tool orientation. Per policy step:
@@ -16,6 +16,9 @@ flange z), so solving the chain to the ``tcp`` link is the same as commanding th
 The chain (joint origins, axes, limits) is read from the same generated URDF the ManiSkill agent
 loads (``robots.doosan.build_urdf``); ``tests/rl/test_tcp_controller.py`` checks FK against
 SAPIEN/pinocchio.
+
+``TcpVelocityController`` (task ``control.mode: tcp_velocity``) instead reads the action as a TCP linear
+velocity and produces joint position + velocity references at every control step (see its docstring).
 """
 from __future__ import annotations
 
@@ -43,6 +46,7 @@ class ChainJoint:
     axis: np.ndarray     # unit axis in the joint frame
     lower: float
     upper: float
+    velocity: float = math.inf  # URDF <limit velocity> (rad/s)
 
 
 def read_chain(urdf: str | Path, base: str = "base_link", tip: str = "tcp") -> list[ChainJoint]:
@@ -63,9 +67,10 @@ def read_chain(urdf: str | Path, base: str = "base_link", tip: str = "tcp") -> l
         axis = np.array([float(v) for v in ax.get("xyz").split()]) if ax is not None else np.array([1.0, 0, 0])
         lim = j.find("limit")
         lo, hi = (float(lim.get("lower")), float(lim.get("upper"))) if lim is not None else (-np.inf, np.inf)
+        vmax = float(lim.get("velocity")) if lim is not None and lim.get("velocity") else math.inf
         if j.get("type") not in ("revolute", "fixed"):
             raise ValueError(f"unsupported joint type {j.get('type')} in the robot chain")
-        chain.append(ChainJoint(j.get("name"), j.get("type"), T, axis / np.linalg.norm(axis), lo, hi))
+        chain.append(ChainJoint(j.get("name"), j.get("type"), T, axis / np.linalg.norm(axis), lo, hi, vmax))
         link = j.find("parent").get("link")
     return chain[::-1]
 
@@ -110,6 +115,7 @@ class BatchedKinematics:
         self._rev = [j.type == "revolute" for j in self.chain]
         self.lower = t([j.lower for j in self.chain if j.type == "revolute"])
         self.upper = t([j.upper for j in self.chain if j.type == "revolute"])
+        self.vel_limit = t([j.velocity for j in self.chain if j.type == "revolute"])
         self.T_world_base = t(np.eye(4) if T_world_base is None else T_world_base)
         self.dof = len(self.joint_names)
 
@@ -228,3 +234,102 @@ class TcpDeltaController:
         q = torch.where(ok[:, None], q, q_now.to(q.dtype))
         return {"q_target": q, "p_target": p_t, "ik_ok": ok, "norm_clipped": norm_clipped,
                 "ws_clipped": ws_clipped, "pos_err": pe, "rot_err": re}
+
+
+@dataclass(frozen=True)
+class TcpVelocityConfig:
+    max_speed_m_s: float          # Euclidean bound of the commanded TCP linear velocity
+    max_acc_m_s2: float           # Euclidean bound of its change rate (applied at every control step)
+    R_world_tcp: tuple            # fixed tool orientation (3x3, row-major nested)
+    workspace_lo: tuple
+    workspace_hi: tuple
+    control_dt: float
+    orientation_gain: float = 10.0  # 1/s, drives the reference orientation back to R_world_tcp
+    damping: float = 1e-3           # DLS damping of the resolved-rate step
+    pos_tol_m: float = 5e-4         # reference consistency (logged as ik_ok)
+    rot_tol_rad: float = 5e-3
+
+
+class TcpVelocityController:
+    """Normalized 3D TCP velocity -> per-control-step joint (position, velocity) references (``pd_joint_pos_vel``).
+
+    Per policy step (``begin``): ``v_des = a * max_speed`` (Euclidean bound); the joint reference is re-anchored at
+    the MEASURED joints (no wind-up when the tool is blocked by contact). Per control step (``step``):
+
+        v_cmd  <- v_cmd + clip_norm(v_des - v_cmd, max_acc * dt)      (rate limit, continuous across policy steps)
+        p_ref  <- clip(p_ref + v_cmd * dt, workspace)                  (component zeroed in v_cmd when clipped)
+        qd_ref  = DLS(J(q_ref)) [ (p_ref - p(q_ref)) / dt ; k_R log(R_fixed R(q_ref)^T) ], scaled to the URDF
+                  joint speed limits
+        q_ref  <- clip(q_ref + qd_ref * dt, joint limits)
+
+    and the drive gets ``[q_ref, qd_ref]`` (position target + velocity feed-forward). A zero action ramps the
+    commanded velocity to zero within ``max_speed / max_acc`` seconds (rest-to-rest). The same rate limiter must run
+    in the real-robot driver (TCP velocity commands, e.g. a speedl-type interface) for sim/real equivalence.
+    """
+
+    def __init__(self, kin: BatchedKinematics, cfg: TcpVelocityConfig, num_envs: int):
+        import torch
+
+        self.kin, self.cfg = kin, cfg
+        d = dict(dtype=kin.dtype, device=kin.device)
+        self.R = torch.as_tensor(np.asarray(cfg.R_world_tcp, np.float64), **d)
+        self.lo = torch.as_tensor(cfg.workspace_lo, **d)
+        self.hi = torch.as_tensor(cfg.workspace_hi, **d)
+        self.B = num_envs
+        self.v_cmd = torch.zeros(num_envs, 3, **d)
+        self.v_des = torch.zeros(num_envs, 3, **d)
+        self.q_ref = self.p_ref = None
+        self.eye = torch.eye(6, **d)
+
+    def reset(self, idx=None):
+        """Commanded velocity to zero (episode start at rest) for envs ``idx`` (all if None)."""
+        if idx is None:
+            self.v_cmd.zero_()
+            self.v_des.zero_()
+        else:
+            self.v_cmd[idx] = 0
+            self.v_des[idx] = 0
+
+    def begin(self, q_now, action):
+        """New policy step: q_now [B,dof] measured, action [B,3] clipped to [-1, 1]. Returns norm_clipped [B]."""
+        import torch
+
+        v = action.to(self.kin.dtype) * self.cfg.max_speed_m_s
+        n = torch.linalg.norm(v, dim=-1, keepdim=True)
+        norm_clipped = n[:, 0] > self.cfg.max_speed_m_s * (1 + 1e-9)
+        self.v_des = v * torch.clamp(self.cfg.max_speed_m_s / n.clamp_min(1e-12), max=1.0)
+        self.q_ref = q_now.to(self.kin.dtype).clone()
+        self.p_ref = self.kin.forward(self.q_ref)[0][:, :3, 3].clone()
+        return norm_clipped
+
+    def step(self):
+        """One control step -> dict q_ref [B,dof], qd_ref [B,dof], v_cmd [B,3], ws_clipped [B], vel_scaled [B],
+        ik_ok [B] (reference pose consistent within tolerance), pos_err [B], rot_err [B]."""
+        import torch
+
+        dt = self.cfg.control_dt
+        dv = self.v_des - self.v_cmd
+        n = torch.linalg.norm(dv, dim=-1, keepdim=True)
+        self.v_cmd = self.v_cmd + dv * torch.clamp(self.cfg.max_acc_m_s2 * dt / n.clamp_min(1e-12), max=1.0)
+        p_raw = self.p_ref + self.v_cmd * dt
+        p_new = torch.minimum(torch.maximum(p_raw, self.lo), self.hi)
+        clipped = p_new != p_raw
+        self.v_cmd = torch.where(clipped, torch.zeros_like(self.v_cmd), self.v_cmd)
+        self.p_ref = p_new
+        J, T = self.kin.jacobian(self.q_ref)
+        R = self.R.expand(self.B, 3, 3)
+        w = self.cfg.orientation_gain * so3_log(R @ T[:, :3, :3].transpose(1, 2))
+        xd = torch.cat([(self.p_ref - T[:, :3, 3]) / dt, w], -1)
+        A = J @ J.transpose(1, 2) + (self.cfg.damping ** 2) * self.eye
+        qd = (J.transpose(1, 2) @ torch.linalg.solve(A, xd[..., None]))[..., 0]
+        ratio = (qd.abs() / self.kin.vel_limit).amax(-1, keepdim=True)
+        qd = qd / ratio.clamp_min(1.0)
+        q_new = torch.minimum(torch.maximum(self.q_ref + qd * dt, self.kin.lower), self.kin.upper)
+        qd = (q_new - self.q_ref) / dt  # consistent with the joint-limit clamp
+        self.q_ref = q_new
+        T2 = self.kin.forward(q_new)[0]
+        pe = torch.linalg.norm(self.p_ref - T2[:, :3, 3], dim=-1)
+        re = torch.linalg.norm(so3_log(R @ T2[:, :3, :3].transpose(1, 2)), dim=-1)
+        return {"q_ref": q_new, "qd_ref": qd, "v_cmd": self.v_cmd.clone(), "ws_clipped": clipped.any(-1),
+                "vel_scaled": ratio[:, 0] > 1.0, "ik_ok": (pe < self.cfg.pos_tol_m) & (re < self.cfg.rot_tol_rad),
+                "pos_err": pe, "rot_err": re}

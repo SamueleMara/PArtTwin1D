@@ -64,10 +64,12 @@ def proprio(robot_q, robot_qd, tcp_T, prev_action):
     return out.to(torch.float32)
 
 
-def preprocessing_json(crops, frame_stack: int, policy_freq: float, max_step_m: float, R_tcp) -> dict:
+def preprocessing_json(crops, frame_stack: int, policy_freq: float, max_step_m: float, R_tcp,
+                       control: dict | None = None) -> dict:
+    """``control``: the task's control section; with ``mode: tcp_velocity`` the action contract is a TCP velocity."""
     crops = crops if isinstance(crops, (list, tuple)) else [crops]
     V = len(crops)
-    return {
+    out = {
         "rgb": {"layout": ("[B, H, W, 3*frame_stack] uint8, oldest frame first" if V == 1 else
                            f"[B, H, W, 3*frame_stack*{V}] uint8, oldest frame first; within a frame the views in "
                            "order (channel = s*3V + v*3 + c)"),
@@ -82,3 +84,15 @@ def preprocessing_json(crops, frame_stack: int, policy_freq: float, max_step_m: 
                    "norm_bound": "||a * max_step|| <= max_step", "frame": "world (= robot base_link) TCP translation",
                    "tcp_orientation_matrix": np.asarray(R_tcp).tolist(), "policy_freq_hz": policy_freq},
     }
+    if control is not None and control.get("mode") == "tcp_velocity":
+        out["action"] = {
+            "space": "Box(-1, 1, (3,), float32), clipped before execution", "mode": "tcp_velocity",
+            "max_speed_m_s": control["max_speed_m_s"], "max_acc_m_s2": control["max_acc_m_s2"],
+            "norm_bound": "||a * max_speed|| <= max_speed", "frame": "world (= robot base_link) TCP linear velocity",
+            "tcp_orientation_matrix": np.asarray(R_tcp).tolist(), "policy_freq_hz": policy_freq,
+            "execution": "v_des = a * max_speed held for one policy step; the commanded velocity follows v_des with "
+                         "||dv/dt|| <= max_acc (same rate limiter on the robot); zero action = ramp to rest"}
+        out["deployment_inputs"] = {"camera": [c.camera for c in crops],
+                                    "robot_state": "joint positions + joint velocities (TCP pose by forward kinematics), "
+                                                   "plus the policy's own previous action; nothing else"}
+    return out

@@ -1,0 +1,28 @@
+# Velocity-control variant of the red fridge task: everything not listed here is red_fridge_task.yaml (same scene,
+# cam_001 only, same ROI / proprio / manifest starts / horizon). Deployment inputs: robot joint state + cam_001.
+# Runs: runs/red_fridge_velocity/<method>/seed_<s>/. Both methods (physics_informed, broad_dr) use this file.
+extends: red_fridge_task.yaml
+
+control:
+  mode: tcp_velocity                # action = TCP linear velocity (fixed tool orientation), not a position delta
+  max_speed_m_s: 0.10               # Euclidean bound; demonstration vel_cmd peak 0.080 m/s (= 10 mm per policy step)
+  max_acc_m_s2: 1.0                 # rate limit of the commanded velocity (demonstration peak 0.64 m/s^2);
+                                    # the real-robot driver must apply the same limit
+  orientation_gain: 10.0            # 1/s, keeps the tool orientation at tcp_orientation_rotvec
+
+reward:
+  w_force: 0.1                      # x min(relu(F_tool_door_peak - threshold) / threshold, cost_cap) per policy step
+  w_unsafe: 0.5                     # per policy step with unintended contact (arm link or tool on the fridge body)
+  w_final_qd: 10.0                  # x ||robot joint speed|| (rad/s) at the last step of the episode (rest-to-rest)
+
+force:
+  validated: false                  # thresholds are NOT validated hardware limits (development setting)
+  source: "demonstration wrench (assets/replay/final_red_fridge_episode_000000/metadata/raw/episode_000000.parquet,
+    observation.wrench): |F| peak 5.6 N, p95 0.36 N while closing the door; tool-door threshold ~2.7 x peak"
+  tool_door_threshold_N: 15.0
+  unintended_threshold_N: 1.0
+  cost_cap: 10.0
+  terminate_on_unsafe: false
+
+success:
+  robot_qd_tol_rad_s: 0.02          # stable closure also needs max |robot joint speed| below this (robot at rest)

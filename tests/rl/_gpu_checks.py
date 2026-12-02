@@ -304,6 +304,50 @@ def check_two_cams():
     return res
 
 
+TASK_V = str(ROOT / "configs" / "rl" / "red_fridge_task_velocity.yaml")
+
+
+def _velocity_checks(backend: str, n: int, device: str) -> dict:
+    """Velocity task: scripted rest-to-rest closure + release, free-space speed tracking, ramp to rest."""
+    import torch
+
+    from parttwin1d.rl.train import scripted_validation
+    from parttwin1d.rl.vec_env import FridgeVecEnv
+
+    from parttwin1d.robots.tcp_controller import so3_log
+
+    out = {"scripted": scripted_validation(TASK_V, _manifest(), n, backend, device)}
+    env = FridgeVecEnv(TASK_V, num_envs=n, seed=1, manifest=_manifest(), physics_samples=_nominal(n), visual=False,
+                       sim_backend=backend, device=device, autoreset=False)
+    env.reset()
+    vmax, dt = env.task["control"]["max_speed_m_s"], env.der["policy_dt"]
+    speeds, R0 = [], env.vctrl.R
+    for _ in range(6):  # retract outward at 60 % speed (free space)
+        st = env.state()
+        a = env.geo.normal_world(st["door_q"]).float() * 0.6
+        p0 = st["tcp_T"][:, :3, 3]
+        env.step(a)
+        speeds.append(((env.state()["tcp_T"][:, :3, 3] - p0).norm(dim=-1) / dt).tolist())
+    T = env.state()["tcp_T"]
+    rot = torch.linalg.norm(so3_log(R0.expand(n, 3, 3) @ T[:, :3, :3].transpose(1, 2)), dim=-1)
+    rest = []
+    for _ in range(5):  # zero action: ramp to rest
+        _, _, _, _, _, info = env.step(torch.zeros(n, 3, device=device))
+        rest.append(info["robot_qd"].max().item())
+    env.close()
+    out.update({"free_speed_m_s": speeds, "commanded_speed_m_s": 0.6 * vmax, "rot_err_rad": rot.max().item(),
+                "robot_qd_after_stop": rest})
+    return out
+
+
+def check_velocity():
+    return _velocity_checks("physx_cuda", 8, "cuda")
+
+
+def check_velocity_cpu():
+    return _velocity_checks("physx_cpu", 1, "cpu")
+
+
 CHECKS = {k[6:]: v for k, v in globals().items() if k.startswith("check_")}
 
 if __name__ == "__main__":

@@ -55,7 +55,25 @@ def _check(d: dict, allowed: set, name: str) -> None:
         raise RLConfigError(f"{name}: unknown keys {sorted(extra)} (allowed {sorted(allowed)})")
 
 
-OPTIONAL_SECTION_KEYS = {"observation": {"extra_views"}}
+# optional keys: absent in the original position-control task (whose resolved configs stay unchanged)
+OPTIONAL_SECTION_KEYS = {
+    "observation": {"extra_views"},
+    "control": {"mode", "max_speed_m_s", "max_acc_m_s2", "orientation_gain"},  # mode: tcp_delta_position | tcp_velocity
+    "reward": {"w_final_qd"},              # terminal penalty on the final robot joint speed (rest-to-rest)
+    "force": {"source", "cost_cap"},       # threshold provenance (development, not validated) / per-step cost cap
+    "success": {"robot_qd_tol_rad_s"},     # stable closure also needs the robot at rest
+}
+CONTROL_MODES = ("tcp_delta_position", "tcp_velocity")
+
+
+def control_mode(task: dict) -> str:
+    return task["control"].get("mode", "tcp_delta_position")
+
+
+def force_penalties_enabled(task: dict) -> bool:
+    """Force / unsafe terms are computed when the thresholds are validated or carry a declared source."""
+    f = task["force"]
+    return bool(f["validated"] or f.get("source"))
 
 
 def _merge(base: dict, over: dict) -> dict:
@@ -118,8 +136,22 @@ def load_task(path) -> dict:
     if d["q_closed"] == d["q_open_reference"]:
         raise RLConfigError("q_closed == q_open_reference")
     f = d["force"]
-    if (d["reward"]["w_force"] or d["reward"]["w_unsafe"] or f["terminate_on_unsafe"]) and not f["validated"]:
-        raise RLConfigError("force penalties / unsafe termination need force.validated: true with thresholds")
+    if (d["reward"]["w_force"] or d["reward"]["w_unsafe"] or f["terminate_on_unsafe"]) and not force_penalties_enabled(d):
+        raise RLConfigError("force penalties / unsafe termination need force.validated: true or a force.source "
+                            "(threshold provenance)")
+    if force_penalties_enabled(d):
+        for k in ("tool_door_threshold_N", "unintended_threshold_N"):
+            if not isinstance(f[k], (int, float)) or f[k] <= 0:
+                raise RLConfigError(f"force.{k}: positive number required when force terms are enabled")
+    c = d["control"]
+    if control_mode(d) not in CONTROL_MODES:
+        raise RLConfigError(f"control.mode: one of {CONTROL_MODES}")
+    if control_mode(d) == "tcp_velocity":
+        for k in ("max_speed_m_s", "max_acc_m_s2"):
+            if not isinstance(c.get(k), (int, float)) or c[k] <= 0:
+                raise RLConfigError(f"control.{k}: positive number required for control.mode tcp_velocity")
+    elif {"max_speed_m_s", "max_acc_m_s2", "orientation_gain"} & set(c):
+        raise RLConfigError("control.max_speed_m_s / max_acc_m_s2 / orientation_gain only apply to tcp_velocity")
     return d
 
 
