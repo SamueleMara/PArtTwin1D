@@ -60,3 +60,60 @@ def composite_robot(result, layer):
         link_id = torch.where(win, torch.full_like(link_id, len(result.link_names)), link_id)
     return dataclasses.replace(result, rgb=rgb, alpha=alpha, depth=depth, valid=valid, link_id=link_id,
                                link_names=names)
+
+
+# ----------------------------------------------------------------------------- batched (RL)
+
+
+class BatchedRobotLayer:
+    """SAPIEN render of the robot in all B sub-scenes from one sensor camera, per-env link ids.
+
+    The mask of env b uses env b's own robot link ids (``Link.per_scene_id``; no flattening across envs, no
+    ``[0]`` indexing). Links in ``exclude_links`` (debug markers such as the red TCP sphere) are not robot
+    pixels. The fridge links carry no render shapes in the twin env, so the SAPIEN image holds only the robot.
+    """
+
+    def __init__(self, env, camera_uid: str, exclude_links=("tcp",)):
+        import torch
+
+        e = env.unwrapped
+        if e.agent is None:
+            raise ValueError("environment has no robot")
+        if camera_uid not in e.scene.sensors:
+            raise KeyError(f"no sensor camera {camera_uid!r} (have {sorted(e.scene.sensors)})")
+        self.env, self.uid = e, camera_uid
+        links = [l for l in e.agent.robot.links if l.name not in set(exclude_links)]
+        ids = torch.stack([torch.as_tensor(l.per_scene_id, device=e.device).reshape(-1) for l in links], -1)  # [B,L]
+        if ids.shape[0] != e.num_envs:
+            raise ValueError(f"per-scene link ids {tuple(ids.shape)} for {e.num_envs} envs")
+        self.ids = ids
+        self.link_names = [l.name for l in links]
+
+    def capture(self) -> dict:
+        """rgb [B,H,W,3] uint8, depth [B,H,W] float m (0 = no hit), mask [B,H,W] bool."""
+        import torch
+
+        e = self.env
+        e.scene.update_render(update_sensors=True, update_human_render_cameras=False)
+        cam = e.scene.sensors[self.uid]
+        cam.capture()
+        obs = cam.get_obs(rgb=True, depth=True, position=False, segmentation=True)
+        seg = obs["segmentation"][..., 0].to(self.ids.dtype)
+        mask = (seg[..., None] == self.ids[:, None, None, :]).any(-1)
+        depth = obs["depth"][..., 0].float() / 1000.0  # ManiSkill depth: int16 millimetres
+        mask &= depth > 0
+        return {"rgb": obs["rgb"][..., :3], "depth": depth, "mask": mask}
+
+
+def composite_batched(gs: dict, robot: dict):
+    """uint8 RGB [B,H,W,3]: robot pixel where it is nearer than the Gaussians' expected depth (or none there).
+
+    Hard per-pixel depth test on expected depth (same approximation as ``composite_robot``; semi-transparent
+    splat edges in front of the robot are not blended). Invalid Gaussian depth (NaN) counts as infinitely far.
+    """
+    import torch
+
+    d_g = torch.nan_to_num(gs["depth"], nan=float("inf"))
+    win = robot["mask"] & (robot["depth"] < d_g)
+    g8 = (gs["rgb"] * 255.0).round().clamp(0, 255).to(torch.uint8)
+    return torch.where(win[..., None], robot["rgb"], g8), win

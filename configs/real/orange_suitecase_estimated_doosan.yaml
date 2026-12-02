@@ -1,0 +1,103 @@
+# Orange cabin trolley, ESTIMATED joint-dynamics asset (forceartgs g9, results_29_11_26, v000)
+# in the real rig of final_orange_suitecase_episode_000000: world = robot base_link.
+#   object      examples/real/orange_suitecase_estimated (examples/real/estimated_prismatic/make_model.py):
+#               telescopic handle slide (TYPE_UNOBSERVABLE working model), axis [0.994, -0.103, -0.040];
+#               identified M = 7.77 kg, c = 21.4 N s/m, Td = 0 (FIT_TO_DEMONSTRATION)
+#               + added estimates: stops [-0.1801, -0.0004] m, one collision box per part (moving box calibrated so the
+#               recorded tool tip touches it at the motion onset, frame 67; static box clear of the tool path), static inertial
+#   frames      world = capture world Wc = rig base_link (the splats' canonical frame P = rig cam_001);
+#               joint frame +Z = slide axis, origin = moving box centre at q = 0; T_link_ply = each link's URDF <visual><origin>
+#   initial_q   -0.000422 = handle extended, as at the start of the recording (pushed in to -0.180 m)
+#   gravity     sim.object_gravity false: the joint law was identified with gravity zero (with gravity the part
+#               would slide along the tilted axis: the identified M / c / Td already explain the recorded motion)
+#   rig, robot, background: as configs/real/red_fridge_estimated_doosan.yaml (identical rig cameras; background grounded on
+#               the table); robot initial_qpos = IK of this episode's first recorded EE pose
+schema_version: 1
+object_name: real_rig_final_orange_suitecase_episode_000000_estimated
+notes: >-
+  Real Doosan M0609 + pointed_tip and the real 3-camera rig of final_orange_suitecase_episode_000000. Camera
+  registration status OPERATOR_APPLIED_ROBOT_REGISTRATION_UNVERIFIED. Object: hard-shell cabin trolley on a cardboard box; the telescopic handle is pushed in; 3DGS static + moving parts.
+urdf: ../../examples/real/orange_suitecase_estimated/model.urdf
+fixed_base: true
+T_world_root:
+  - [1.0, 0.0, 0.0, 0.0]
+  - [0.0, 1.0, 0.0, 0.0]
+  - [0.0, 0.0, 1.0, 0.0]
+  - [0.0, 0.0, 0.0, 1.0]
+links:
+  static_link:
+    ply: ../../examples/real/orange_suitecase_estimated/visual/static.ply
+    T_link_ply:
+      - [0.990599250259, -0.020525580891, -0.135247276928, -0.607486412397]
+      - [0.110008945857, -0.468123475886, 0.876788710669, -0.498693407498]
+      - [-0.081309022985, -0.883424649788, -0.461464766724, 0.701544362999]
+      - [0.0, 0.0, 0.0, 1.0]
+  moving_link:
+    ply: ../../examples/real/orange_suitecase_estimated/visual/moving.ply
+    T_link_ply:
+      - [-0.21398066631, 0.41304570771, -0.885214955696, 0.937381470539]
+      - [0.029130890867, 0.90849975877, 0.416868779728, -0.33297851704]
+      - [0.976403433855, 0.063414758982, -0.206433773158, -0.182337304142]
+      - [0.0, 0.0, 0.0, 1.0]
+initial_q:
+  articulation_joint: -0.000422   # handle extended, as at the start of the recording (pushed in to -0.180 m)
+background:
+  ply: ../../assets/real_objects/static_bg_dual_cam0_cam2_20261123_153949_rigcal/point_cloud/iteration_refit_3000/point_cloud.ply
+  notes: static room splats, placement camera_anchor (anchor cam_001 = capture cam_000); fixed object floor alignment, dz at support -78.1 mm, background rotation 4.445 deg
+  T_world_ply:
+    - [0.997058504271, 0.062961115674, -0.043706257849, -0.021120319597]
+    - [-0.065934157839, 0.995345063851, -0.070291469595, -0.025653678391]
+    - [0.039077178661, 0.072966442841, 0.996568548735, -0.04577141277]
+    - [0.0, 0.0, 0.0, 1.0]
+robot:
+  uid: doosan_m0609_pointed_tip
+  notes: IK (pinocchio, FK-checked 0.0002 mm / 0.00005 deg) of the first recorded EE pose
+  T_world_base:
+    - [1.0, 0.0, 0.0, 0.0]
+    - [0.0, 1.0, 0.0, 0.0]
+    - [0.0, 0.0, 1.0, 0.0]
+    - [0.0, 0.0, 0.0, 1.0]
+  control_mode: pd_joint_pos
+  initial_qpos: [2.635392591, -0.155297457, 2.232979420, -1.674559581, 1.001938335, 0.506935803]   # parttwin robot-branch: 92% robot px within 5 cm of the measured depth
+cameras:
+  - name: cam_000
+    width: 640
+    height: 480
+    K: [[501.13543701171875, 0.0, 320.0], [0.0, 501.1044006347656, 240.0], [0.0, 0.0, 1.0]]
+    notes: source camera cam_0
+    T_world_camera:
+      - [-0.021242639558, 0.142950047284, -0.989501912199, 0.221217919617]
+      - [0.999118904071, 0.038867721206, -0.015834006966, 0.392503163727]
+      - [0.036196212412, -0.988966422195, -0.143649747571, 0.380983861401]
+      - [0.0, 0.0, 0.0, 1.0]
+  - name: cam_001
+    width: 640
+    height: 480
+    K: [[501.13543701171875, 0.0, 320.0], [0.0, 501.1044006347656, 240.0], [0.0, 0.0, 1.0]]
+    notes: source camera cam_1
+    T_world_camera:
+      - [0.990599250259, -0.020525582906, -0.135247276622, -0.607486413893]
+      - [0.110008945857, -0.468123462821, 0.876788717644, -0.4986934235]
+      - [-0.081309022985, -0.883424656665, -0.46146475356, 0.701544344313]
+      - [0.0, 0.0, 0.0, 1.0]
+  - name: cam_002
+    width: 640
+    height: 480
+    K: [[501.13543701171875, 0.0, 320.0], [0.0, 501.1044006347656, 240.0], [0.0, 0.0, 1.0]]
+    notes: source camera cam_2
+    T_world_camera:
+      - [0.940832633344, -0.115846890436, 0.318454791157, -0.926466707076]
+      - [-0.336925164047, -0.21920791953, 0.915657862877, -0.434829663494]
+      - [-0.036268303884, -0.968776231124, -0.245269696746, 0.434924999012]
+      - [0.0, 0.0, 0.0, 1.0]
+render:
+  background_rgb: [1.0, 1.0, 1.0]
+  sh_degree: -1
+  near_plane: 0.01
+  far_plane: 100.0
+  alpha_threshold: 0.01
+sim:
+  backend: physx_cpu
+  sim_freq: 500
+  control_freq: 50
+  object_gravity: false   # joint law identified with gravity zero

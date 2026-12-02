@@ -90,6 +90,9 @@ class SimSettings:
     joint_friction: float = 0.0
     link_linear_damping: float = 0.0
     link_angular_damping: float = 0.0
+    # gravity on the object's links: false reproduces joint dynamics identified with gravity zero
+    # (e.g. a prismatic part whose estimated M, c, Td already absorb the load along a tilted axis)
+    object_gravity: bool = True
 
 
 @dataclass(frozen=True)
@@ -155,4 +158,4 @@ CAMERA_KEYS = {"name", "width", "height", "K", "T_world_camera", "distortion", "
 RENDER_KEYS = {"background_rgb", "sh_degree", "near_plane", "far_plane", "alpha_threshold"}
 VIEWER_KEYS = {"host", "port", "preview_width", "preview_height", "max_resolution", "jpeg_quality", "playback_hz"}
 SIM_KEYS = {"backend", "sim_freq", "control_freq", "drive_stiffness", "drive_damping", "drive_force_limit",
-            "joint_friction", "link_linear_damping", "link_angular_damping"}
+            "joint_friction", "link_linear_damping", "link_angular_damping", "object_gravity"}

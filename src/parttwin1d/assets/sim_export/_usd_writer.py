@@ -66,6 +66,9 @@ def write(payload, out_path):
         m.CreateCenterOfMassAttr(Gf.Vec3f(*L["com"]))
         m.CreateDiagonalInertiaAttr(Gf.Vec3f(*L["diagonal_inertia"]))
         m.CreatePrincipalAxesAttr(Gf.Quatf(*L["principal_axes_wxyz"]))
+        if L.get("disable_gravity"):                     # joint law identified with gravity zero
+            prim.AddAppliedSchema("PhysxRigidBodyAPI")
+            prim.CreateAttribute("physxRigidBody:disableGravity", Sdf.ValueTypeNames.Bool).Set(True)
         prim.CreateAttribute("rigeuler:visualPly", Sdf.ValueTypeNames.Asset, custom=True).Set(Sdf.AssetPath(L["ply"]))
         prim.CreateAttribute("rigeuler:T_link_ply", Sdf.ValueTypeNames.DoubleArray, custom=True).Set(
             Vt.DoubleArray([v for r in L["T_link_ply"] for v in r]))

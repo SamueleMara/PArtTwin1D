@@ -1,0 +1,95 @@
+# Red fridge closing task (PArtTwinCloseFridge-v1). SHARED by every method: only the physical
+# distribution (configs/rl/{physics_informed,broad_dr}.yaml) differs between the two policies.
+# Paths are relative to this file. Validated by parttwin1d.rl.config (unknown keys are errors).
+schema: parttwin.rl.task/v1
+task_id: PArtTwinCloseFridge-v1
+
+# Scene: Doosan M0609 + pointed tip (robot-branch checked initial_qpos), real rig cameras, fridge sim URDF
+# (examples/real/red_fridge_estimated, generated from the asset below) and the RigEuler static background.
+twin_config: ../real/red_fridge_estimated_doosan_background_static_rigeuler_two_cams.yaml
+
+asset:
+  # authoritative identified asset (forceartgs g9 estimated joint dynamics, v000); pass its folder with
+  # --asset-root or $PARTTWIN_FRIDGE_ASSET. Hashes are checked by the preflight (fail closed).
+  expected_sha256:
+    model.urdf: d015b6dea7f39820387648864b45302138c4751e8f554dee17eda6317d36f143
+    gaussians/static_canonical.ply: 59bb28e1c33abe42b0b112501119663fa66c3e4698782056f35a390c4ce28c56
+    gaussians/moving_canonical.ply: 34ac8af3c43e432408beeb84db4900027491a753741ec36c8409dbe059a8d59a
+  # generator record of the sim URDF (identified vs added estimates, hashes of its inputs)
+  sim_model_record: ../../examples/real/red_fridge_estimated/physics.yaml
+
+joint: articulation_joint
+static_link: static_link
+moving_link: moving_link
+# explicit stop mapping (no assumption that closed = 0 or = upper limit):
+q_closed: -0.6565321752337441       # closed plateau of the extended joint states = URDF lower stop
+q_open_reference: 0.0               # door open at the start of the recording
+
+sim:
+  backend: physx_cuda               # --sim-backend physx_cpu for the single-env diagnostic mode
+  sim_freq: 500
+  control_freq: 50
+  policy_freq: 10                   # action repeat = control_freq / policy_freq = 5
+  contact_sampling: physics         # peak contact force over every physics step (500 Hz) | control (50 Hz)
+
+control:
+  max_step_m: 0.010                 # Euclidean bound of the TCP translation per policy step (simulation default)
+  # fixed tool orientation = the recorded EE orientation (constant within 0.06 deg over the demo); TCP and
+  # EE share the orientation (T_ee_tcp is a pure z translation)
+  tcp_orientation_rotvec: [1.1831355094909668, -1.6620988845825195, -1.7678585052490234]
+  workspace_lo: [-0.95, -0.30, 0.15]
+  workspace_hi: [-0.30, 0.55, 0.60]
+  ik_iters: 4                       # converges to < 1e-9 m for the <= 1 cm steps (3 suffice; measured)
+  ik_damping: 0.001
+  ik_pos_tol_m: 0.0005
+  ik_rot_tol_rad: 0.005
+  tracking_fail_rad: 0.5            # |q - q_target| after a policy step beyond this: controller failure (terminates)
+
+push_region:                        # training-only geometry on the door's exterior pushing face (never in the actor)
+  width_fraction: [0.55, 0.95]      # from the hinge edge
+  # from the door box mid-height (+ up the hinge axis); contains the demonstration's contact point
+  # (onset: u = 0.284 m, v = +0.154 m, 6.7 mm off the face = the 6 mm tip radius)
+  height_range_m: [0.0, 0.20]
+
+reset:
+  open_fraction: [0.4, 1.0]         # e = |q - q_closed| / |q_open_reference - q_closed| at reset
+  standoff_m: [0.03, 0.08]          # TCP start: outward from the pushing patch centre
+  tangent_jitter_m: 0.02            # along the door width / height
+  manifest_size: 256                # validated feasible starts (IK + limits + contact-free), shared by all methods
+
+observation:
+  camera: cam_001
+  # fixed square ROI in the calibrated 640x480 image: covers the door sweep closed..open reference and the
+  # demonstration TCP path (u 300-509, v 164-451); 336 = 4 x 84 -> exact block-mean real-image adapter
+  roi_xywh: [236, 139, 336, 336]
+  size: 84
+  frame_stack: 3
+
+reward:
+  w_progress: 5.0
+  w_reach: 1.0
+  w_success: 10.0
+  w_smooth: 0.02
+  w_time: 0.01
+  w_force: 0.0                      # disabled until force thresholds are validated (force.validated)
+  w_unsafe: 0.0
+  sigma_m: 0.05
+
+force:
+  validated: false
+  tool_door_threshold_N: null
+  unintended_threshold_N: null
+  terminate_on_unsafe: false
+
+success:
+  q_tol_rad: 0.035
+  qvel_tol_rad_s: 0.05
+  hold_s: 0.5
+
+episode:
+  horizon_s: 10.0
+
+release_eval:                       # standardized release after success (evaluation only)
+  retract_m: 0.05
+  retract_s: 0.5
+  dwell_s: 1.0

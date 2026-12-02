@@ -14,7 +14,11 @@ to ``~/.cache/parttwin1d/robots/`` with
 * ``tcp`` : fixed to ``ee`` with the calibrated ``T_ee_tcp`` of the real tool
   (``real_robot_tools.json``: pointed_tip +0.1876174 m, bare_force_sensor
   +0.03487365 m, both along EE +Z, TCP axes = EE axes). Only the length is
-  calibrated; the tool geometry (thin cylinder + tip sphere) is approximate.
+  calibrated; the tool geometry is approximate: pointed_tip = the black pen holder
+  (``assets/Universal Robots Penholder - 6381324/files/penholder_Chamfer003.stl``,
+  Thingiverse 6381324) with its tip (centre of the tube end) on the TCP, plus a black
+  cylinder of the holder's flange radius filling the gap between the flange and the
+  holder base; without the STL, a thin cylinder. Tip sphere = TCP marker.
 
 Registered agent uids: ``doosan_m0609`` (bare flange), ``doosan_m0609_pointed_tip``,
 ``doosan_m0609_bare_force_sensor``. Controllers: ``pd_joint_pos`` (interactive),
@@ -38,9 +42,10 @@ UPSTREAM_URDF = DSR / "urdf" / "m0609.white.urdf"
 
 # Calibrated real tools (copied from Joint3DGS/Sapien/configs/real_robot_tools.json,
 # registry sha256 1b86b943…0987; "User-provided contact calibration").
+PENHOLDER_STL = REPO / "assets" / "Universal Robots Penholder - 6381324" / "files" / "penholder_Chamfer003.stl"
 TOOLS = {
     None: None,
-    "pointed_tip": {"z": 0.1876174, "radius": 0.006},
+    "pointed_tip": {"z": 0.1876174, "radius": 0.006, "mesh": PENHOLDER_STL},
     "bare_force_sensor": {"z": 0.03487365, "radius": 0.035},
 }
 ARM_JOINTS = [f"joint_{i}" for i in range(1, 7)]
@@ -67,7 +72,34 @@ def wrist_flip(q) -> np.ndarray:
     return q
 
 
-def _tool_xml(tool) -> str:
+def _tool_mesh(stl: Path, z_tip: float, out_dir: Path) -> tuple[Path, float, float]:
+    """Tool STL (mm, any axis sign) -> ee-frame STL (m): long axis on ee +Z, narrow end's centre at z_tip.
+
+    Returns (path, z of the holder base, base radius)."""
+    import trimesh
+
+    m = trimesh.load(stl, force="mesh")
+    v = np.asarray(m.vertices, np.float64) * 1e-3
+    lo, hi = v.min(0), v.max(0)
+    if np.argmax(hi - lo) != 2:
+        raise ValueError(f"{stl}: expected the long axis along the STL's z")
+    c = 0.5 * (lo[:2] + hi[:2])                      # axis = centre of the xy extent
+    r = np.linalg.norm(v[:, :2] - c, axis=1)
+    near_lo, near_hi = v[:, 2] < lo[2] + 0.005, v[:, 2] > hi[2] - 0.005
+    flip = r[near_lo].max() < r[near_hi].max()       # narrow end (tip) at low z -> flip it to +Z
+    R = np.diag([1.0, -1.0, -1.0]) if flip else np.eye(3)
+    v = (v - [c[0], c[1], 0.0]) @ R.T
+    v[:, 2] += z_tip - v[:, 2].max()
+    base_z, base_r = float(v[:, 2].min()), float(np.linalg.norm(v[:, :2], axis=1).max())
+    faces = np.asarray(m.faces)[:, ::-1] if np.linalg.det(R) < 0 else np.asarray(m.faces)
+    key = hashlib.sha256(stl.read_bytes() + repr(z_tip).encode()).hexdigest()[:12]
+    out = out_dir / f"{stl.stem}_{key}.stl"
+    if not out.exists():
+        trimesh.Trimesh(v, faces, process=False).export(out)
+    return out, base_z, base_r
+
+
+def _tool_xml(tool, out_dir: Path | None = None) -> str:
     xml = ['  <link name="ee"><inertial><mass value="0.001"/><origin xyz="0 0 0"/>'
            '<inertia ixx="1e-7" iyy="1e-7" izz="1e-7" ixy="0" ixz="0" iyz="0"/></inertial></link>',
            '  <joint name="link_6_to_ee" type="fixed"><parent link="link_6"/><child link="ee"/>'
@@ -76,11 +108,22 @@ def _tool_xml(tool) -> str:
     z = spec["z"] if spec else 0.0
     if spec:
         r = spec["radius"]
-        geo = f'<origin xyz="0 0 {z / 2:.7f}" rpy="0 0 0"/><geometry><cylinder radius="{r}" length="{z:.7f}"/></geometry>'
+        mesh = spec.get("mesh")
+        if mesh is not None and Path(mesh).is_file() and out_dir is not None:
+            stl, zb, rb = _tool_mesh(Path(mesh), z, out_dir)
+            black = '<material name="tool_black"><color rgba="0.03 0.03 0.03 1"/></material>'
+            spacer = (f'<origin xyz="0 0 {zb / 2:.7f}" rpy="0 0 0"/>'
+                      f'<geometry><cylinder radius="{rb:.7f}" length="{zb:.7f}"/></geometry>')
+            holder = f'<origin xyz="0 0 0" rpy="0 0 0"/><geometry><mesh filename="{stl}"/></geometry>'
+            shapes = (f'<visual name="spacer">{spacer}{black}</visual><visual name="penholder">{holder}{black}</visual>'
+                      f'<collision name="spacer">{spacer}</collision><collision name="penholder">{holder}</collision>')
+        else:
+            geo = f'<origin xyz="0 0 {z / 2:.7f}" rpy="0 0 0"/><geometry><cylinder radius="{r}" length="{z:.7f}"/></geometry>'
+            shapes = (f'<visual>{geo}<material name="tool_grey"><color rgba="0.35 0.35 0.38 1"/></material></visual>'
+                      f'<collision>{geo}</collision>')
         xml += [f'  <link name="tool_{tool}"><inertial><mass value="0.05"/><origin xyz="0 0 {z / 2:.7f}"/>'
                 '<inertia ixx="1e-5" iyy="1e-5" izz="1e-6" ixy="0" ixz="0" iyz="0"/></inertial>'
-                f'<visual>{geo}<material name="tool_grey"><color rgba="0.35 0.35 0.38 1"/></material></visual>'
-                f'<collision>{geo}</collision></link>',
+                f'{shapes}</link>',
                 f'  <joint name="ee_to_tool" type="fixed"><parent link="ee"/><child link="tool_{tool}"/>'
                 '<origin xyz="0 0 0" rpy="0 0 0"/></joint>']
     xml += ['  <link name="tcp"><inertial><mass value="0.001"/><origin xyz="0 0 0"/>'
@@ -100,7 +143,9 @@ def build_urdf(tool=None, cache_dir: Path | None = None) -> Path:
     src = UPSTREAM_URDF.read_text()
     if src.count("</robot>") != 1 or "package://dsr_description2/" not in src:
         raise ValueError(f"{UPSTREAM_URDF}: unexpected format (upstream changed?)")
-    text = src.replace("package://dsr_description2/", f"{DSR}/").replace("</robot>", _tool_xml(tool) + "\n</robot>")
+    out_dir = Path(cache_dir or Path.home() / ".cache" / "parttwin1d" / "robots")
+    out_dir.mkdir(parents=True, exist_ok=True)
+    text = src.replace("package://dsr_description2/", f"{DSR}/").replace("</robot>", _tool_xml(tool, out_dir) + "\n</robot>")
     # Upstream joints declare <dynamics friction="0"/> without damping (valid URDF, default 0);
     # SAPIEN 3.0.3's loader turns the missing value into None and crashes in
     # set_drive_property. Write the URDF default explicitly (no physical change).
@@ -108,8 +153,6 @@ def build_urdf(tool=None, cache_dir: Path | None = None) -> Path:
 
     text = re.sub(r"<dynamics((?:(?!damping=)[^>])*?)/>", r'<dynamics\1 damping="0"/>', text)
     key = hashlib.sha256(text.encode()).hexdigest()[:12]
-    out_dir = Path(cache_dir or Path.home() / ".cache" / "parttwin1d" / "robots")
-    out_dir.mkdir(parents=True, exist_ok=True)
     out = out_dir / f"m0609_{tool or 'flange'}_{key}.urdf"
     if not out.exists():
         tmp = out.with_suffix(".tmp")

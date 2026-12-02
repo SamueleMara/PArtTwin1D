@@ -1,0 +1,10 @@
+# Predeclared common evaluation (identical scenarios and physical samples for every policy and checkpoint).
+schema: parttwin.rl.eval/v1
+seed: 12345                       # scenario + held-out physics sample streams (disjoint from training streams)
+episodes_per_distribution: 100    # per policy seed; deterministic bounded mean actions
+distributions:
+  nominal: {dr_config: nominal.yaml}                       # 1. identified nominal physics
+  identification_region: {dr_config: physics_informed.yaml, stream: eval_identification}   # 2. held-out samples
+  broad_stress: {dr_config: broad_dr.yaml, stream: eval_broad}                              # 3. held-out stress
+release: true                     # standardized retraction after stable success, then dwell check
+record_video_episodes: 2

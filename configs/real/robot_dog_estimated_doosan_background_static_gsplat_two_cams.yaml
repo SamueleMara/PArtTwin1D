@@ -1,0 +1,102 @@
+# robot_dog_estimated_doosan_background_static_gsplat_two_cams.yaml: written by scripts/scene_with_background.py from robot_dog_estimated_doosan.yaml; only the background
+# differs (assets/real_objects/background_static_gsplat_two_cams/point_cloud/point_cloud.ply, dz +0.0 mm).
+# Robot dog, ForceArtGS handoff (results_29_11_26, diagnostic_prismatic; NO identified dynamics)
+# in the real rig of final_robot_dog_episode_000000: world = robot base_link.
+#   object      examples/real/robot_dog_estimated (examples/real/estimated_prismatic/make_model.py):
+#               battery module slide (TYPE_UNOBSERVABLE working model), axis [0.067, 0.998, 0.015]; dynamics are
+#               physical ESTIMATES (1 kg, c = 2 N s/m, Td = 3 N): the rest start is not covered, nothing was identified
+#               + added estimates: stops [0.0000, 0.1000] m, one collision box per part (moving box calibrated so the
+#               recorded tool tip touches it at the motion onset, frame 90; static box cut 55 mm clear of the tool path), static inertial
+#   frames      world = capture world Wc = rig base_link (the splats' canonical frame P = rig cam_001);
+#               joint frame +Z = slide axis, origin = moving box centre at q = 0; T_link_ply = each link's URDF <visual><origin>
+#   initial_q   0.000000 = battery as at the reconstruction anchor (frame 74; pushed to 0.096 m, settles at 0.090 m)
+#   rig, robot, background: as configs/real/red_fridge_estimated_doosan.yaml (identical rig cameras; background grounded on
+#               the table); robot initial_qpos = IK of this episode's first recorded EE pose
+schema_version: 1
+object_name: real_rig_final_robot_dog_episode_000000_estimated
+notes: >-
+  Real Doosan M0609 + pointed_tip and the real 3-camera rig of final_robot_dog_episode_000000. Camera
+  registration status OPERATOR_APPLIED_ROBOT_REGISTRATION_UNVERIFIED. Object: quadruped robot dog on a wooden box; the battery module in its back slides sideways (+y) when pushed; 3DGS static + moving parts.
+urdf: ../../examples/real/robot_dog_estimated/model.urdf
+fixed_base: true
+T_world_root:
+  - [1.0, 0.0, 0.0, 0.0]
+  - [0.0, 1.0, 0.0, 0.0]
+  - [0.0, 0.0, 1.0, 0.0]
+  - [0.0, 0.0, 0.0, 1.0]
+links:
+  static_link:
+    ply: ../../examples/real/robot_dog_estimated/visual/static.ply
+    T_link_ply:
+      - [0.990599250259, -0.020525580891, -0.135247276928, -0.607486412397]
+      - [0.110008945857, -0.468123475886, 0.876788710669, -0.498693407498]
+      - [-0.081309022985, -0.883424649788, -0.461464766724, 0.701544362999]
+      - [0.0, 0.0, 0.0, 1.0]
+  moving_link:
+    ply: ../../examples/real/robot_dog_estimated/visual/moving.ply
+    T_link_ply:
+      - [0.965272992481, -0.088593470723, -0.245762582447, 0.207568977527]
+      - [0.194400631798, 0.872031784379, 0.449187000468, -0.427989283591]
+      - [0.17451774793, -0.481364481425, 0.858971356728, -0.824869943498]
+      - [0.0, 0.0, 0.0, 1.0]
+initial_q:
+  articulation_joint: 0.000000   # battery as at the reconstruction anchor (frame 74; pushed to 0.096 m, settles at 0.090 m)
+background:
+  ply: ../../assets/real_objects/background_static_gsplat_two_cams/point_cloud/point_cloud.ply
+  notes: "background_static_gsplat_two_cams: trained in robot base_link (registered on the final rig cam_001), placement identity"
+  T_world_ply:
+    - [1, 0, 0, 0]
+    - [0, 1, 0, 0]
+    - [0, 0, 1, 0]
+    - [0, 0, 0, 1]
+robot:
+  uid: doosan_m0609_pointed_tip
+  notes: IK (pinocchio, FK-checked 0.0002 mm / 0.00006 deg) of the first recorded EE pose
+  T_world_base:
+    - [1.0, 0.0, 0.0, 0.0]
+    - [0.0, 1.0, 0.0, 0.0]
+    - [0.0, 0.0, 1.0, 0.0]
+    - [0.0, 0.0, 0.0, 1.0]
+  control_mode: pd_joint_pos
+  initial_qpos: [0.332821201, -0.949887419, -0.828670559, 1.645024011, 1.881833368, 0.675171247]   # parttwin robot-branch: 89% robot px within 5 cm of the measured depth
+cameras:
+  - name: cam_000
+    width: 640
+    height: 480
+    K: [[501.13543701171875, 0.0, 320.0], [0.0, 501.1044006347656, 240.0], [0.0, 0.0, 1.0]]
+    notes: source camera cam_0
+    T_world_camera:
+      - [-0.021242639558, 0.142950047284, -0.989501912199, 0.221217919617]
+      - [0.999118904071, 0.038867721206, -0.015834006966, 0.392503163727]
+      - [0.036196212412, -0.988966422195, -0.143649747571, 0.380983861401]
+      - [0.0, 0.0, 0.0, 1.0]
+  - name: cam_001
+    width: 640
+    height: 480
+    K: [[501.13543701171875, 0.0, 320.0], [0.0, 501.1044006347656, 240.0], [0.0, 0.0, 1.0]]
+    notes: source camera cam_1
+    T_world_camera:
+      - [0.990599250259, -0.020525582906, -0.135247276622, -0.607486413893]
+      - [0.110008945857, -0.468123462821, 0.876788717644, -0.4986934235]
+      - [-0.081309022985, -0.883424656665, -0.46146475356, 0.701544344313]
+      - [0.0, 0.0, 0.0, 1.0]
+  - name: cam_002
+    width: 640
+    height: 480
+    K: [[501.13543701171875, 0.0, 320.0], [0.0, 501.1044006347656, 240.0], [0.0, 0.0, 1.0]]
+    notes: source camera cam_2
+    T_world_camera:
+      - [0.940832633344, -0.115846890436, 0.318454791157, -0.926466707076]
+      - [-0.336925164047, -0.21920791953, 0.915657862877, -0.434829663494]
+      - [-0.036268303884, -0.968776231124, -0.245269696746, 0.434924999012]
+      - [0.0, 0.0, 0.0, 1.0]
+render:
+  background_rgb: [1.0, 1.0, 1.0]
+  sh_degree: -1
+  near_plane: 0.01
+  far_plane: 100.0
+  alpha_threshold: 0.01
+sim:
+  backend: physx_cpu
+  sim_freq: 500
+  control_freq: 50

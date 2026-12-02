@@ -1,0 +1,13 @@
+# Identified nominal physics, no randomization: diagnostic smoke runs (labelled separately) and the
+# shared validation / evaluation distribution 1. Not a treatment.
+schema: parttwin.rl.dr/v1
+method: nominal
+label: identified nominal (fixed)
+physics_model: inertia_viscous
+parameters:
+  J: {fixed: 0.3809262324852183}
+  c: {fixed: 0.038198055845726685}
+  friction: {fixed: 0.0}
+provenance:
+  identified_values: "STATUS.json estimate of the authoritative asset (forceartgs g9 v000)"
+publication_ready: false

@@ -1,0 +1,103 @@
+# red_fridge_estimated_doosan_background_static_gsplat_two_cams.yaml: written by scripts/scene_with_background.py from red_fridge_estimated_doosan.yaml; only the background
+# differs (assets/real_objects/background_static_gsplat_two_cams/point_cloud/point_cloud.ply, dz +0.0 mm).
+# Red fridge, ESTIMATED joint-dynamics asset (forceartgs g9, results_29_11_26, v000) in the real rig of
+# final_red_fridge_episode_000000: world = robot base_link.
+#   object      examples/real/red_fridge_estimated (make_model.py <- assets/real_objects/final_red_fridge_episode_000000/v000):
+#               the asset's hinge point/axis, q and identified dynamics (M = 0.3809 kg m^2 about the axis,
+#               c = 0.0382 N m s/rad, Td = 0; FIT_TO_DEMONSTRATION, not PHYSICAL_TWIN) + added estimates: one collision
+#               OBB per part (door slab, fridge body), stops [-0.6565 closed, +1.2633 = 110 deg open], static inertial
+#   frames      world = capture world Wc = rig base_link (the splats' canonical frame P = rig cam_001);
+#               joint frame +Z = hinge axis; T_link_ply = each link's URDF <visual><origin>
+#   initial_q   0 = the door OPEN as at the start of the recording (extended joint states: q ~ 0 for 0-4.4 s, then the
+#               door is pushed shut, q -> -0.656 rad = closed at ~7 s)
+#   floor       fridge lower surface z = -59 mm (1st pct of the static splats) vs background table -60 mm: on the table
+#   rig, robot, background: as configs/real/red_fridge_doosan.yaml (same episode; background grounded on the fridge floor)
+schema_version: 1
+object_name: real_rig_final_red_fridge_episode_000000_estimated
+notes: >-
+  Real Doosan M0609 + pointed_tip and the real 3-camera rig of final_red_fridge_episode_000000. Camera
+  registration status OPERATOR_APPLIED_ROBOT_REGISTRATION_UNVERIFIED. Object: estimated joint-dynamics asset
+  final_red_fridge_episode_000000/v000 (forceartgs g9), 3DGS static + moving parts.
+urdf: ../../examples/real/red_fridge_estimated/model.urdf
+fixed_base: true
+T_world_root:
+  - [1.0, 0.0, 0.0, 0.0]
+  - [0.0, 1.0, 0.0, 0.0]
+  - [0.0, 0.0, 1.0, 0.0]
+  - [0.0, 0.0, 0.0, 1.0]
+links:
+  static_link:
+    ply: ../../examples/real/red_fridge_estimated/visual/static.ply
+    T_link_ply:
+      - [0.990599250259, -0.020525580891, -0.135247276928, -0.607486412397]
+      - [0.110008945857, -0.468123475886, 0.876788710669, -0.498693407498]
+      - [-0.081309022985, -0.883424649788, -0.461464766724, 0.701544362999]
+      - [0.0, 0.0, 0.0, 1.0]
+  moving_link:
+    ply: ../../examples/real/red_fridge_estimated/visual/moving.ply
+    T_link_ply:
+      - [0.978069707418, -0.099550225474, -0.182946440355, -0.084076471731]
+      - [0.104339952279, -0.526012153054, 0.844052361645, -0.806531721885]
+      - [-0.180257653898, -0.844630669256, -0.504089486861, 0.506876033903]
+      - [0.0, 0.0, 0.0, 1.0]
+initial_q:
+  articulation_joint: 0.0   # door open, as at the start of the recording (closed = -0.656)
+background:
+  ply: ../../assets/real_objects/background_static_gsplat_two_cams/point_cloud/point_cloud.ply
+  notes: "background_static_gsplat_two_cams: trained in robot base_link (registered on the final rig cam_001), placement identity"
+  T_world_ply:
+    - [1, 0, 0, 0]
+    - [0, 1, 0, 0]
+    - [0, 0, 1, 0]
+    - [0, 0, 0, 1]
+robot:
+  uid: doosan_m0609_pointed_tip
+  notes: IK (pinocchio, FK-checked 0.0001 mm / 0.00005 deg) of the first recorded EE pose
+  T_world_base:
+    - [1.0, 0.0, 0.0, 0.0]
+    - [0.0, 1.0, 0.0, 0.0]
+    - [0.0, 0.0, 1.0, 0.0]
+    - [0.0, 0.0, 0.0, 1.0]
+  control_mode: pd_joint_pos
+  initial_qpos: [-2.384438445, -0.000337341, 2.079723671, 1.554091524, -1.360201622, 0.213842344]   # parttwin robot-branch: 85% robot px within 5 cm of the measured depth
+cameras:
+  - name: cam_000
+    width: 640
+    height: 480
+    K: [[501.13543701171875, 0.0, 320.0], [0.0, 501.1044006347656, 240.0], [0.0, 0.0, 1.0]]
+    notes: source camera cam_0
+    T_world_camera:
+      - [-0.021242639558, 0.142950047284, -0.989501912199, 0.221217919617]
+      - [0.999118904071, 0.038867721206, -0.015834006966, 0.392503163727]
+      - [0.036196212412, -0.988966422195, -0.143649747571, 0.380983861401]
+      - [0.0, 0.0, 0.0, 1.0]
+  - name: cam_001
+    width: 640
+    height: 480
+    K: [[501.13543701171875, 0.0, 320.0], [0.0, 501.1044006347656, 240.0], [0.0, 0.0, 1.0]]
+    notes: source camera cam_1
+    T_world_camera:
+      - [0.990599250259, -0.020525582906, -0.135247276622, -0.607486413893]
+      - [0.110008945857, -0.468123462821, 0.876788717644, -0.4986934235]
+      - [-0.081309022985, -0.883424656665, -0.46146475356, 0.701544344313]
+      - [0.0, 0.0, 0.0, 1.0]
+  - name: cam_002
+    width: 640
+    height: 480
+    K: [[501.13543701171875, 0.0, 320.0], [0.0, 501.1044006347656, 240.0], [0.0, 0.0, 1.0]]
+    notes: source camera cam_2
+    T_world_camera:
+      - [0.940832633344, -0.115846890436, 0.318454791157, -0.926466707076]
+      - [-0.336925164047, -0.21920791953, 0.915657862877, -0.434829663494]
+      - [-0.036268303884, -0.968776231124, -0.245269696746, 0.434924999012]
+      - [0.0, 0.0, 0.0, 1.0]
+render:
+  background_rgb: [1.0, 1.0, 1.0]
+  sh_degree: -1
+  near_plane: 0.01
+  far_plane: 100.0
+  alpha_threshold: 0.01
+sim:
+  backend: physx_cpu
+  sim_freq: 500
+  control_freq: 50

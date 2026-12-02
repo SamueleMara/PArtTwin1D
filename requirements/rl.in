@@ -1,0 +1,3 @@
+# Extra dependencies of the RL pipeline (parttwin1d.rl), installed into the existing parttwin_sim env.
+# Audited: installing these does not change any pinned package (torch, sapien, mani_skill, gsplat, numpy).
+tensorboard==2.21.0   # optional: training curves (metrics.jsonl is always written)

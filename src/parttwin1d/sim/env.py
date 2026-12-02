@@ -191,6 +191,7 @@ def _env_class():
                     # residual overlap of estimated collision boxes (e.g. a tool resting on a part at t=0)
                     # is resolved gently instead of by an impulsive ejection
                     obj.max_depenetration_velocity = MAX_DEPENETRATION_VELOCITY
+                    obj.disable_gravity = not s.object_gravity
 
         def _initialize_episode(self, env_idx, options):
             robot = self._twin_config.robot

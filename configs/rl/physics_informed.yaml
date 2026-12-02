@@ -1,0 +1,17 @@
+# Ours: restricted randomization around the IDENTIFIED door dynamics (the only treatment variable).
+schema: parttwin.rl.dr/v1
+method: physics_informed
+label: identified-dynamics-informed DR (development heuristic spread)
+physics_model: inertia_viscous      # J via inertial scaling (mass, inertia x k; COM fixed), c via the joint damping drive
+parameters:
+  J: {family: uniform, scale: [0.9, 1.1]}   # x J_identified = 0.38093 kg m^2 about the hinge axis
+  c: {family: uniform, scale: [0.8, 1.2]}   # x c_identified = 0.038198 N m s/rad
+  friction: {fixed: 0.0}                    # identified Td = 0; shared, not randomized
+provenance:
+  identified_values: "assets/real_objects/final_red_fridge_episode_000000/v000/STATUS.json estimate (forceartgs g9,
+    M_general_rollout_fit): J = 0.3809262 kg m^2, c = 0.0381981 N m s/rad, Td = 0; labels FIT_TO_DEMONSTRATION,
+    not PHYSICAL_TWIN; PhysX rmse/sigma 80.4"
+  spread: "HEURISTIC +-10 % J / +-20 % c (initial spec table). The asset carries no parameter confidence region or
+    bootstrap: its uncertainty is a per-time q sigma only, and the rest-to-rest comparison's candidate fits span
+    J 0.24-0.40, c 0.033-0.17 at rmse/sigma 80-94. Replace with identification samples before a final experiment."
+publication_ready: false

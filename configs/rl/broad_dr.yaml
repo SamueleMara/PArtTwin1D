@@ -1,0 +1,18 @@
+# Baseline: broad, generic, physically admissible randomization NOT informed by the force identification.
+schema: parttwin.rl.dr/v1
+method: broad_dr
+label: generic broad DR
+physics_model: inertia_viscous
+parameters:
+  # generic prior nominal of a mini-fridge door (no identification input): door slab 0.30 m wide, ~2 kg incl.
+  # door-shelf load -> J_g = m w^2 / 3 ~= 0.06, rounded up to 0.1 kg m^2; hinge viscous damping c_g = 0.05 N m s/rad.
+  # spec smoke ranges 0.2-5 x J_g and 0.1-10 x c_g, log-uniform (positive, spanning decades):
+  J: {family: loguniform, low: 0.02, high: 0.5}     # kg m^2
+  c: {family: loguniform, low: 0.005, high: 0.5}    # N m s/rad
+  friction: {fixed: 0.0}                             # same nuisance value as the treatment (not randomized)
+provenance:
+  generic_prior: "J_g = 0.1 kg m^2, c_g = 0.05 N m s/rad from door geometry / typical appliance hinges; NOT from
+    the identification. Bounds contain the identified (0.381, 0.038) without being centred on it."
+  status: "smoke-level ranges (spec table); independent justification of the absolute bounds is required before a
+    publication run"
+publication_ready: false

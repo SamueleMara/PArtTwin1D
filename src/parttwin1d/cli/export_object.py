@@ -42,14 +42,16 @@ def main(argv=None) -> int:
     F = float(j.find("dynamics").get("friction", 0))
     tg = [abs(gravity_torque(robot, q)) for q in [lo + (hi - lo) * i / 50 for i in range(51)]]
     t0 = gravity_torque(robot, q0)
-    rest = ("holds" if F > abs(t0) else "rests on its stop" if (q0 >= hi - 0.01 and t0 > 0) or (q0 <= lo + 0.01 and t0 < 0)
+    gravity = (cfg.get("sim") or {}).get("object_gravity", True)
+    rest = ("no gravity on the object (sim.object_gravity false)" if not gravity else "holds" if abs(t0) <= F + 1e-9 else "rests on its stop" if (q0 >= hi - 0.01 and t0 > 0) or (q0 <= lo + 0.01 and t0 < 0)
             else "MOVES")
     print(f"{key}: gravity load at the start q0={q0:.3f}: {t0:+.3g}, max |.| over the limits {max(tg):.3g} vs friction "
           f"{F:.3g} -> {rest} at q0")
     links = bundle(urdf.parent, cfg, cfg_path.parent)
     out = urdf.with_name("model.usd")
-    rb = write_usd(usd_payload(urdf, {k: dict(v, ply=f"./{v['ply']}") for k, v in links.items()}, cfg.get("T_world_root", [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0],
-                                                                          [0, 0, 0, 1]])), out)
+    rb = write_usd(usd_payload(urdf, {k: dict(v, ply=f"./{v['ply']}") for k, v in links.items()},
+                               cfg.get("T_world_root", [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]]),
+                               object_gravity=gravity), out)
     jt = rb["joints"][j.get("name")]
     k = 180 / math.pi if j.get("type") == "revolute" else 1.0
     assert abs(jt["lower"] - lo * k) < 1e-3 and abs(jt["upper"] - hi * k) < 1e-3, jt

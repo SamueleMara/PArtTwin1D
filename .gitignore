@@ -32,3 +32,6 @@ sapien_screenshot_*.png
 configs/real/*_grounding.json
 configs/real/*.before_*.yaml
 docs/red_fridge_background_grounding.*
+
+# RL runs, caches, benchmarks (results are never committed)
+runs/

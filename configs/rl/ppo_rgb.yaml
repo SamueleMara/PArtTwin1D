@@ -1,0 +1,30 @@
+# Shared asymmetric visual PPO settings (identical for both methods; freeze before the main comparison).
+schema: parttwin.rl.ppo/v1
+algorithm: asymmetric_ppo
+num_envs: 128           # largest benchmarked on the RTX 4070 Laptop 8 GB: 184 transitions/s, 6.2 of 8.2 GB device
+                        # memory (25 % headroom); use --num-envs 64 if the display needs more memory. Same for both.
+num_eval_envs: 16       # validation runs in the training pool at a reconfiguration boundary (no second pool)
+rollout_steps: 128
+minibatch_size: 512     # 128 x 128 = 16384 -> 32 minibatches
+update_epochs: 4
+learning_rate: 0.0003
+anneal_lr: false
+gamma: 0.99
+gae_lambda: 0.95
+clip_coef: 0.2
+clip_vloss: false
+ent_coef: 0.001
+vf_coef: 0.5
+max_grad_norm: 0.5
+normalize_advantages: true
+target_kl: 0.03         # single early-stop rule for both regimes
+init_log_std: -0.5
+reconfigure_every_rollouts: 2   # new per-env physical samples every 2 rollouts (synchronized boundary)
+eval_every_rollouts: 10         # shared nominal-physics validation (best checkpoint selection)
+eval_episodes: 16
+checkpoint_every_rollouts: 25
+render_chunk: 16
+smoke_timesteps: 32768
+initial_training_budget: 5000000
+full_training_budget: 20000000
+seeds: [1, 2, 3, 4, 5]

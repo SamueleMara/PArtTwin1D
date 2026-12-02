@@ -89,7 +89,10 @@ def _parse_sim(d: dict) -> SimSettings:
         joint_friction=float(d.get("joint_friction", ss.joint_friction)),
         link_linear_damping=float(d.get("link_linear_damping", ss.link_linear_damping)),
         link_angular_damping=float(d.get("link_angular_damping", ss.link_angular_damping)),
+        object_gravity=d.get("object_gravity", ss.object_gravity),
     )
+    if not isinstance(out.object_gravity, bool):
+        raise ConfigError("sim.object_gravity: expected true/false")
     if min(out.drive_stiffness, out.drive_damping, out.drive_force_limit, out.joint_friction,
            out.link_linear_damping, out.link_angular_damping) < 0:
         raise ConfigError("sim: drive/friction/damping parameters must be >= 0")
