@@ -11,9 +11,14 @@ control:
   orientation_gain: 10.0            # 1/s, keeps the tool orientation at tcp_orientation_rotvec
 
 reward:
-  w_force: 0.1                      # x min(relu(F_tool_door_peak - threshold) / threshold, cost_cap) per policy step
+  # per-episode scale for comparison: closing progress +3.6, success +10
+  w_force: 1.0                      # x min(relu(F_tool_door_peak - threshold) / threshold, cost_cap) per policy step:
+                                    # a 185 N impact costs -11 (more than the success bonus), 30 N -1, <= 15 N 0
   w_unsafe: 0.5                     # per policy step with unintended contact (arm link or tool on the fridge body)
   w_final_qd: 10.0                  # x ||robot joint speed|| (rad/s) at the last step of the episode (rest-to-rest)
+  w_closed_qd: 1.0                  # x ||robot joint speed|| (rad/s) at every step while the door is closed (dense
+                                    # stop signal: 0.1 rad/s for 1 s costs -1)
+  w_final_door_qd: 10.0             # x |door joint speed| (rad/s) at the last step of the episode
 
 force:
   validated: false                  # thresholds are NOT validated hardware limits (development setting)
@@ -21,7 +26,8 @@ force:
     observation.wrench): |F| peak 5.6 N, p95 0.36 N while closing the door; tool-door threshold ~2.7 x peak"
   tool_door_threshold_N: 15.0
   unintended_threshold_N: 1.0
-  cost_cap: 10.0
+  cost_cap: 20.0                    # F >= 315 N saturates (-20 per step); guards the value targets against
+                                    # PhysX contact-impulse outliers
   terminate_on_unsafe: false
 
 success:

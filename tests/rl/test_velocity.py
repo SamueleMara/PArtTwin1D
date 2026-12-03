@@ -85,6 +85,11 @@ def test_config_validation(tmp_path):
         load_task(write("d.yaml", "reward: {w_force: 0.1}\nforce: {source: x}\n"))
     with pytest.raises(RLConfigError, match="mode"):
         load_task(write("e.yaml", "control: {mode: joint_torque}\n"))
+    with pytest.raises(RLConfigError, match="w_closed_qd"):
+        load_task(write("f.yaml", "reward: {w_closed_qd: -1.0}\n"))
+    with pytest.raises(RLConfigError, match="cost_cap"):
+        load_task(write("g.yaml", "reward: {w_force: 0.1}\nforce: {source: x, tool_door_threshold_N: 15, "
+                                  "unintended_threshold_N: 1, cost_cap: 0}\n"))
 
 
 # ----------------------------------------------------------------------------- controller kinematics (CPU)
@@ -162,24 +167,31 @@ def test_velocity_controller_workspace_and_joint_speed(kin, tasks):
 # ----------------------------------------------------------------------------- reward / success
 
 
-def _terms(task, final_qd=0.0, force_cost=0.0):
+def _terms(task, final_qd=0.0, force_cost=0.0, robot_qd=0.0, closed=False, final_door_qd=0.0):
     from parttwin1d.tasks.close_fridge import reward_terms
 
     t = lambda x, dt=torch.float32: torch.tensor([x], dtype=dt)  # noqa: E731
     z3 = torch.zeros(1, 3)
     return reward_terms(task, e_prev=t(0.5), e_now=t(0.5), pot_prev=t(0.5), pot_now=t(0.5),
-                        closed_prev=t(False, torch.bool), closed_now=t(False, torch.bool),
+                        closed_prev=t(closed, torch.bool), closed_now=t(closed, torch.bool),
                         first_success=t(False, torch.bool), a_now=z3, a_prev=z3, force_cost=t(force_cost),
-                        unsafe=t(False, torch.bool), final_qd=t(final_qd))[1]
+                        unsafe=t(False, torch.bool), final_qd=t(final_qd), robot_qd=t(robot_qd),
+                        final_door_qd=t(final_door_qd))[1]
 
 
 def test_final_joint_speed_and_force_terms(tasks):
     base, vel = tasks
-    assert "final_qd" not in _terms(base, 0.3)  # position task: term absent, rewards unchanged
-    t = _terms(vel, 0.3, 2.0)
-    assert t["final_qd"].item() == pytest.approx(-vel["reward"]["w_final_qd"] * 0.3)
-    assert t["force"].item() == pytest.approx(-vel["reward"]["w_force"] * 2.0)
-    assert _terms(vel, 0.0)["final_qd"].item() == 0
+    rw = vel["reward"]
+    # position task: rest-to-rest terms absent, rewards unchanged
+    assert not {"final_qd", "closed_qd", "final_door_qd"} & set(_terms(base, 0.3, 0, 0.2, True, 0.1))
+    t = _terms(vel, 0.3, 2.0, robot_qd=0.2, closed=False, final_door_qd=0.1)
+    assert t["final_qd"].item() == pytest.approx(-rw["w_final_qd"] * 0.3)
+    assert t["force"].item() == pytest.approx(-rw["w_force"] * 2.0)
+    assert t["closed_qd"].item() == 0  # robot speed is free while the door is still open
+    assert t["final_door_qd"].item() == pytest.approx(-rw["w_final_door_qd"] * 0.1)
+    assert _terms(vel, robot_qd=0.2, closed=True)["closed_qd"].item() == pytest.approx(-rw["w_closed_qd"] * 0.2)
+    z = _terms(vel)
+    assert z["final_qd"].item() == 0 and z["closed_qd"].item() == 0 and z["final_door_qd"].item() == 0
 
 
 def test_success_needs_robot_at_rest():

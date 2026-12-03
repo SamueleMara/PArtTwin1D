@@ -59,7 +59,9 @@ def _check(d: dict, allowed: set, name: str) -> None:
 OPTIONAL_SECTION_KEYS = {
     "observation": {"extra_views"},
     "control": {"mode", "max_speed_m_s", "max_acc_m_s2", "orientation_gain"},  # mode: tcp_delta_position | tcp_velocity
-    "reward": {"w_final_qd"},              # terminal penalty on the final robot joint speed (rest-to-rest)
+    # rest-to-rest: robot joint speed at the last step / at every step while the door is closed; door joint speed at
+    # the last step
+    "reward": {"w_final_qd", "w_closed_qd", "w_final_door_qd"},
     "force": {"source", "cost_cap"},       # threshold provenance (development, not validated) / per-step cost cap
     "success": {"robot_qd_tol_rad_s"},     # stable closure also needs the robot at rest
 }
@@ -143,6 +145,11 @@ def load_task(path) -> dict:
         for k in ("tool_door_threshold_N", "unintended_threshold_N"):
             if not isinstance(f[k], (int, float)) or f[k] <= 0:
                 raise RLConfigError(f"force.{k}: positive number required when force terms are enabled")
+    for k in OPTIONAL_SECTION_KEYS["reward"] & set(d["reward"]):
+        if not isinstance(d["reward"][k], (int, float)) or d["reward"][k] < 0:
+            raise RLConfigError(f"reward.{k}: non-negative number required")
+    if f.get("cost_cap") is not None and (not isinstance(f["cost_cap"], (int, float)) or f["cost_cap"] <= 0):
+        raise RLConfigError("force.cost_cap: positive number or null")
     c = d["control"]
     if control_mode(d) not in CONTROL_MODES:
         raise RLConfigError(f"control.mode: one of {CONTROL_MODES}")

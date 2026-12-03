@@ -165,11 +165,13 @@ class DoorGeometry:
 
 
 def reward_terms(task: dict, *, e_prev, e_now, pot_prev, pot_now, closed_prev, closed_now, first_success,
-                 a_now, a_prev, force_cost, unsafe, final_qd=None):
+                 a_now, a_prev, force_cost, unsafe, final_qd=None, robot_qd=None, final_door_qd=None):
     """Per-term rewards [B] (dict) and their sum. All inputs torch [B] (a_* [B,3]).
 
-    ``final_qd`` [B]: robot joint speed norm (rad/s) at the LAST step of an episode, 0 elsewhere; the ``final_qd``
-    term (rest-to-rest) exists only when the task configures ``reward.w_final_qd``.
+    Rest-to-rest terms, each present only when the task configures its weight:
+    ``final_qd`` (``reward.w_final_qd``): robot joint speed norm (rad/s) at the LAST step of an episode, 0 elsewhere;
+    ``closed_qd`` (``reward.w_closed_qd``): robot joint speed norm at every step while the door is closed;
+    ``final_door_qd`` (``reward.w_final_door_qd``): |door joint speed| (rad/s) at the last step, 0 elsewhere.
     """
     r = task["reward"]
     gate = (~closed_prev) & (~closed_now)  # no reaching shaping once the door is closed (allows release)
@@ -184,6 +186,12 @@ def reward_terms(task: dict, *, e_prev, e_now, pot_prev, pot_now, closed_prev, c
     }
     if "w_final_qd" in r:
         terms["final_qd"] = -r["w_final_qd"] * (e_now.new_zeros(e_now.shape) if final_qd is None else final_qd)
+    if "w_closed_qd" in r:
+        terms["closed_qd"] = -r["w_closed_qd"] * (e_now.new_zeros(e_now.shape) if robot_qd is None
+                                                  else robot_qd * closed_now.to(e_now.dtype))
+    if "w_final_door_qd" in r:
+        terms["final_door_qd"] = -r["w_final_door_qd"] * (e_now.new_zeros(e_now.shape) if final_door_qd is None
+                                                          else final_door_qd)
     total = sum(terms.values())
     return total, terms
 

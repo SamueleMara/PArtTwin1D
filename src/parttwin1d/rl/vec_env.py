@@ -340,7 +340,8 @@ class FridgeVecEnv:
         reward, terms = reward_terms(self.task, e_prev=self.e_prev, e_now=e, pot_prev=self.pot_prev, pot_now=pot,
                                      closed_prev=self.closed_prev, closed_now=closed, first_success=first,
                                      a_now=a, a_prev=self.prev_action, force_cost=force_cost, unsafe=unsafe,
-                                     final_qd=robot_qd * done.float())
+                                     final_qd=robot_qd * done.float(), robot_qd=robot_qd,
+                                     final_door_qd=st["door_qd"].float().abs() * done.float())
         # ---- episode statistics
         ep = self._ep
         ep["return"] += reward

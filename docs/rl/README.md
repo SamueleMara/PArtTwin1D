@@ -91,14 +91,27 @@ Debug images per camera: `python -m parttwin1d.rl.debug_views --task-config conf
   the same limiter. Low level (`TcpVelocityController`, 50 Hz): resolved-rate DLS on a joint reference re-anchored at
   the measured joints every policy step (no wind-up under contact), URDF joint speed limits, ManiSkill
   `pd_joint_pos_vel` (position target + velocity feed-forward).
-- **Force**: `-0.1 * min(relu(F - 15 N) / 15 N, 10)` per policy step on the peak tool-door contact force (500 Hz);
-  `-0.5` per step with unintended contact > 1 N (any arm link, or the tool on the fridge body). Threshold source:
-  demonstration wrench, |F| peak 5.6 N, p95 0.36 N (`force.source`; development values, `validated: false`).
-- **Rest-to-rest**: episodes start at rest (manifest); `-10 * ||qd_robot||` (rad/s) at the last step of every episode;
-  stable success additionally needs `max |qd_robot| < 0.02 rad/s` during the 0.5 s hold.
+- **Force**: `-1.0 * min(relu(F - 15 N) / 15 N, 20)` per policy step on the peak tool-door contact force (500 Hz;
+  the cap only guards against PhysX impulse outliers, F >= 315 N); `-0.5` per step with unintended contact > 1 N
+  (any arm link, or the tool on the fridge body). Threshold source: demonstration wrench, |F| peak 5.6 N, p95 0.36 N
+  (`force.source`; development values, `validated: false`). A first run with `w_force: 0.1`, cap 10 (at most -1 per
+  step) learned 160-215 N impacts: the penalty was negligible against the success bonus.
+- **Rest-to-rest**: episodes start at rest (manifest); `-10 * ||qd_robot||` (rad/s) and `-10 * |qd_door|` at the last
+  step of every episode; `-1 * ||qd_robot||` at every step while the door is closed (dense stop signal); stable
+  success additionally needs `max |qd_robot| < 0.02 rad/s` during the 0.5 s hold.
 - Checkpoints carry `controller.type: tcp_velocity`; evaluation refuses a task config with another control mode.
-- Scripted check (CPU PhysX, nominal physics): closes in 2.1 s, final joint speed 8e-4 rad/s, pushing force ~7 N
-  (189 N impact spike when hitting the door at full speed, which the force term penalizes), release holds.
+- Scripted check (CPU PhysX, nominal physics; constant-speed pusher, closes then stops):
+
+  | push speed | time to close | peak tool-door force | force term | episode return |
+  |---|---|---|---|---|
+  | 0.100 m/s | 2.1 s | 189 N | -21.9 | -8.3 |
+  | 0.050 m/s | 3.1 s | 59 N | -2.9 | +10.8 |
+  | 0.030 m/s | 4.5 s | 35 N | -1.4 | +12.3 |
+  | 0.015 m/s | 8.6 s | 27 N | -0.8 | +12.6 |
+
+  Final robot joint speed <= 8e-4 rad/s, release holds. The simulated contact peak stays above 15 N even at
+  1.5 cm/s (stiffer than the real contact, demonstration peak 5.6 N), so the force term rewards slow approaches
+  but rarely reaches 0.
 
 ## Task in one paragraph
 
